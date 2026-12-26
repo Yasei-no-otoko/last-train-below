@@ -38,7 +38,9 @@ Clicking the station name also opens the board. Click the scene once to dismiss 
 
 **CC** follows the selected language. Add `?cc&film=1` or `?cc&film=1&lang=ja` to start with captions. The cues describe the music and sound effects in both film players. The live door interaction has variable timing.
 
-The page accepts `?lang=ja`, `?film=1`, `?light`, `?uhd`, `?stats` and `?fallback`. Combine them with `&`, for example [light mode with counters](http://127.0.0.1:8080/?light&stats). The fallback uses `assets/film.mp4` when staged. If it is missing, the page reports a preview error and offers a retry.
+A Japanese browser opens the player and studies in Japanese. Other browsers use English. Choose `?lang=ja` or `?lang=en` to override the browser language. Switching languages keeps the current scene and updates the link for sharing.
+
+The page also accepts `?film=1`, `?light`, `?uhd`, `?stats` and `?fallback`. Combine them with `&`, for example [light mode with counters](http://127.0.0.1:8080/?light&stats). The fallback uses `assets/film.mp4` when staged. If it is missing, the page reports a preview error and offers a retry.
 
 If GPU preparation takes longer than 4.5 seconds, **Watch the film** becomes
 available during loading. It plays the SDR movie while the browser continues

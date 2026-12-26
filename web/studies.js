@@ -38,7 +38,8 @@ const studies = {
   }
 };
 const query = new URLSearchParams(location.search);
-let ja = query.get('lang') === 'ja';
+const preferJapanese = /^ja(?:-|$)/i.test(navigator.language);
+let ja = query.has('lang') ? query.get('lang') === 'ja' : preferJapanese;
 let key = Object.hasOwn(studies, query.get('study')) ? query.get('study') : 'contact';
 let difference = false, state = 'loading', revision = 0;
 const local = pair => pair[Number(ja)];
@@ -88,7 +89,7 @@ function labels() {
   document.title = title + ' · Last Train Below';
   document.querySelector('h1').textContent = title;
   $('back').querySelector('span').textContent = local(['Back to platform','ホームへ戻る']);
-  $('brand').href = $('back').href = ja ? './?lang=ja' : './';
+  $('brand').href = $('back').href = ja ? './?lang=ja' : preferJapanese ? './?lang=en' : './';
   $('language').textContent = ja ? 'English' : '日本語';
   $('language').lang = ja ? 'en' : 'ja';
   $('chapters').setAttribute('aria-label', local(['Studies', '比較する項目']));
@@ -146,6 +147,7 @@ function remember() {
   url.search = '';
   url.searchParams.set('study', key);
   if (ja) url.searchParams.set('lang', 'ja');
+  else if (preferJapanese) url.searchParams.set('lang', 'en');
   history.replaceState(null, '', url);
 }
 

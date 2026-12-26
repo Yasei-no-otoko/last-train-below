@@ -72,13 +72,13 @@ function message(error) {
   return String(error.message || error).split('\n')[0].replace(/(?:[a-z]:[\\/]|https?:\/\/)\S+/gi,'[location]');
 }
 
-async function open({touch = false, noGPU = false, failure = null, pending = null} = {}) {
+async function open({touch = false, noGPU = false, failure = null, pending = null, locale = 'en-US'} = {}) {
   if (page) await page.close();
   fault = failure;
   const before = report.requests;
   page = await browser.newPage({
     viewport:touch ? {width:390,height:844} : {width:768,height:432},
-    hasTouch:touch, isMobile:touch, serviceWorkers:'block',
+    hasTouch:touch, isMobile:touch, serviceWorkers:'block', locale,
   });
   page.setDefaultTimeout(12000);
   await page.context().route('**/*', route => {
@@ -134,6 +134,22 @@ async function open({touch = false, noGPU = false, failure = null, pending = nul
   assert.ok(await loc('watch').isVisible());
   assert.ok(await loc('doors').isDisabled());
   assert.equal(await loc('preview').getAttribute('src'), null);
+}
+async function languageChoice() {
+  await open({locale:'ja-JP'});
+  const language = () => page.locator('html').getAttribute('lang');
+  assert.equal(await language(), 'ja');
+  assert.equal(await loc('studies').getAttribute('href'), './studies.html?lang=ja');
+  await click('lang');
+  assert.equal(await language(), 'en');
+  assert.equal(await loc('studies').getAttribute('href'), './studies.html?lang=en');
+  const url = new URL(page.url());
+  assert.ok(url.searchParams.has('fallback'));
+  assert.equal(url.searchParams.get('lang'), 'en');
+  await page.reload();
+  await state('fallback');
+  assert.equal(await language(), 'en');
+  step('Japanese browser landing and explicit English override across reload');
 }
 // Only the adapter and successful renderer are simulated. Keep the shipped
 // player, progress timer, Web Audio graph and MP4 running in the real browser.
@@ -522,6 +538,7 @@ try {
     '--disable-sync', '--mute-audio', '--disable-gpu', '--disable-webgpu', '--disable-accelerated-video-decode',
   ]});
   report.browser = browser.version();
+  await languageChoice();
   await desktop();
   await mobile();
   await mediaErrors();

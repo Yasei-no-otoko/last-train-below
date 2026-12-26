@@ -17,7 +17,8 @@ const clock = n => [floor(n/60),floor(n%60)].map(v=>String(v).padStart(2,'0')).j
 const flags = {hold:1, film:2, reset:4, light:16, inspect:128, sign:256};
 const ui = () => body.dataset.state;
 const ready = () => ui()==='ready';
-let japanese = query.get('lang')==='ja';
+const preferJapanese = /^ja(?:-|$)/i.test(navigator.language);
+let japanese = query.has('lang') ? query.get('lang')==='ja' : preferJapanese;
 const say = (en,ja) => japanese? ja: en;
 let engine = null, frame = null, route = false, inspect = false;
 let activeFinger = null, space = false, assist = false, film = false;
@@ -84,7 +85,7 @@ function localize() {
   for (const el of document.querySelectorAll('[data-en]')) el.textContent=say(el.dataset.en,el.dataset.ja);
   $('lang').textContent=say('日本語','English');
   $('lang').lang=say('ja','en');
-  $('studies').href=say('./studies.html','./studies.html?lang=ja');
+  $('studies').href=say(preferJapanese?'./studies.html?lang=en':'./studies.html','./studies.html?lang=ja');
   labels(); refresh();
 }
 function refresh() {
@@ -255,7 +256,13 @@ $('ticket').addEventListener('click',e=>{
 });
 $('accessible').onclick=()=>{ $('ticket').close();hold('single'); };
 $('dismiss').onclick=()=>$('ticket').close();
-$('lang').onclick=()=>{japanese=!japanese;localize();};
+$('lang').onclick=()=>{
+  japanese=!japanese;
+  localize();
+  const url=new URL(location.href);
+  url.searchParams.set('lang',say('en','ja'));
+  history.replaceState(null,'',url);
+};
 $('station').onclick=()=>{setRoute(!route);startAudio();};
 $('info').onclick=showInfo;
 $('sound').onclick=()=>startAudio(true);

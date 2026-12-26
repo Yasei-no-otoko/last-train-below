@@ -59,12 +59,12 @@ const activate = selector => touch ? loc(selector).tap() : loc(selector).click()
 const range = () => loc('#compare');
 const value = async () => Number(await range().inputValue());
 
-async function open(mobile, query = '') {
+async function open(mobile, query = '', locale = 'en-US') {
   if (page) await page.context().close();
   touch = mobile;
   const context = await browser.newContext({
     viewport:touch ? {width:320,height:568} : {width:1536,height:1024},
-    deviceScaleFactor:1, hasTouch:touch, isMobile:touch, serviceWorkers:'block',
+    deviceScaleFactor:1, hasTouch:touch, isMobile:touch, serviceWorkers:'block', locale,
   });
   context.setDefaultTimeout(10000);
   await context.route('**/*', route => {
@@ -290,6 +290,12 @@ try {
   ]});
   await exercise(false);
   await exercise(true);
+  await open(false, '', 'ja-JP');
+  assert.equal(await loc('html').getAttribute('lang'), 'ja');
+  assert.equal(await loc('a#back').getAttribute('href'), './?lang=ja');
+  await activate('#language');
+  await state('contact', 'en');
+  assert.equal(await loc('a#back').getAttribute('href'), './?lang=en');
   await recovery();
   await page.context().close();
   assert.deepEqual(errors,[]);
