@@ -162,8 +162,9 @@ python -B tools/film.py checkpoints @gap --sections 0
 
 The [activity reader](../native/adapter_activity.hpp) sums the other
 clients of each engine on this adapter using Windows performance counters.
-It uses the busiest sum as a pressure signal. Duplicated or delayed accounting
-can inflate this number. The monitor also checks dedicated memory on the
+It tracks the busiest ordinary engine and the busiest numbered video codec
+separately. Duplicated or delayed accounting can inflate these numbers.
+The monitor also checks dedicated memory on the
 adapter and the process budget. [Shared GPU memory](https://devblogs.microsoft.com/directx/gpus-in-the-task-manager/)
 is system RAM. The player requests a lower [residency priority](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12device1-setresidencypriority)
 for its own GPU-local scene buffers and textures. It never adds shared RAM
@@ -171,17 +172,19 @@ to the reported available local memory.
 
 This mode replaces the initial ten-reading check. Before the scene is
 allocated, four clear readings 125 ms apart must show 3 GiB free, 2 GiB
-left in the process budget and less than 25% on the busiest external engine.
+left in the process budget and less than 25% on the busiest ordinary
+engine used by other processes. The extra codec checks below also apply.
 During setup, before each group and before readback, check for a completed
 fence and a healthy device. The [gate](../native/capture_gaps.hpp) reserves
 room for the difference between peak and current process usage in case data
 must move back into local memory.
 
 * Keep working with at least 1,664 MiB of adjusted adapter room, 512 MiB
-  of adjusted budget headroom and external activity under 40%. At a pause,
+  of adjusted budget headroom and ordinary engine activity under 40%. At a pause,
   keep the FP32 sum and the next shutter index. Resume on three clear
   readings with 1,792 MiB of room, 640 MiB of headroom and activity under
-  25%. The checks cannot predict new work arriving during a group.
+  25% on ordinary engines. The checks cannot predict new work arriving
+  during a group.
 * The requested duty is a ceiling on the pacing target. Sustained work
   targets at most 64%. For three seconds after a pause of at least a
   second the target may rise to 84%. Neither setting overrides the fence
@@ -200,8 +203,35 @@ must move back into local memory.
   and stops the job on the fifth consecutive invalid interval. A failed
   memory query, a failed fence or device loss stops the job.
 
-Run the [portable test](../tests/capture_gaps.cpp) to exercise the gate,
-duty ceilings, fault paths and sample order under simulated pressure.
+#### A video playing during capture
+
+During one pause on the RX 6900 XT, the Video Codec 0 counter read
+57–67% while the 3D counter read 8–10% in four samples. The original
+gate waited for both to drop below 25%. Windows can schedule separate
+[engines](https://devblogs.microsoft.com/directx/gpus-in-the-task-manager/)
+concurrently. Some of them share cores. The current
+[grouping](../native/engine_pressure.hpp) keeps 3D, compute, copy,
+unknown labels and mixed labels on the same index in the ordinary group.
+Only an exact `Video Codec` label followed by a space and a number can
+enter the second group. At least one ordinary reading must be present.
+Missing rates still block work.
+
+* At 25% codec activity or above, keep 2,304 MiB of adjusted adapter
+  room and 768 MiB of adjusted budget headroom to continue. To reopen
+  after a pause, require 2,560 and 896 MiB respectively. The initial
+  allocation still requires 3 GiB and 2 GiB.
+* Limit the pacing target to 52% while codec activity is at least 25%,
+  and to 36% once it reaches 75%. A lower user setting still wins.
+  A codec reading of 85% or above pauses submissions. Acquisition and
+  reopening both require less than 80%.
+
+These thresholds are tuning choices for the film. The queues can still
+compete for memory bandwidth, power and driver time. The checks for
+fence completion, device health and local memory pressure stay active.
+
+Run the [portable test](../tests/capture_gaps.cpp) to exercise engine
+grouping, the gate, duty ceilings, fault paths and sample order under
+simulated pressure.
 
 ~~~powershell
 New-Item -ItemType Directory -Force build/film-test | Out-Null

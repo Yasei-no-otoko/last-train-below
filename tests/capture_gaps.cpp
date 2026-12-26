@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // CPU only. No platform APIs, real sleeps, worker threads, or renderer.
 #include "../native/capture_gaps.hpp"
+#include "../native/engine_pressure.hpp"
 #include <array>
 #include <bit>
 #include <cstdio>
@@ -32,6 +33,66 @@ struct Mock {
     }
 };
 
+static void codecWindows() {
+    constexpr auto codec=L"_engtype_Video Codec 0";
+    for (auto unknown:{L"",L"Video Codec 1",L"_engtype_Video Codec ",L"_engtype_Video Codec -1",
+                       L"_engtype_Video Codec 1#1",L"_engtype_Video Encode",L"_engtype_High Priority 3D",
+                       L"_engtype_Compute 1",L"_engtype_Copy",L"_engtype_Video Codec 2 3D"})
+        expect(!numberedCodec(unknown),"ambiguous engine label");
+    expect(numberedCodec(codec) && numberedCodec(L"_engtype_Video Codec 12"),"codec labels");
+    EngineTotals load;
+    load.add(14,codec,31.);
+    load.add(14,codec,30.);
+    expect(load.pressure().ordinary==61. && !load.pressure().codec,"missing ordinary reading");
+    load.add(0,L"_engtype_3D",8.);
+    load.add(10,L"_engtype_High Priority 3D",10.);
+    load.add(1,L"_engtype_Copy",3.);
+    load.add(15,L"_engtype_Video Codec 1",46.);
+    expect(load.pressure().ordinary==10. && load.pressure().codec==61.,"wrong maximum per engine");
+    load.add(10,L"_engtype_High Priority 3D",32.);
+    expect(load.pressure().ordinary==42.,"missed other graphics work");
+    load.add(14,L"_engtype_Compute",0.);
+    expect(load.pressure().ordinary==61. && load.pressure().codec==46.,"mixed engine index");
+    mustFail([&]{load.add(256,codec,1.);});
+    for (double x:{-1.,std::numeric_limits<double>::infinity(),std::numeric_limits<double>::quiet_NaN()}) {
+        mustFail([&]{load.add(14,codec,x);});
+        Mock invalid;
+        mustFail([&]{invalid.wait(Phase::Acquire,[&](auto){
+            auto r=memory(4096); r.codecPercent=x; return r;
+        });});
+    }
+    auto sample=[](double gpu,double vc,uint64_t room=4096,uint64_t spare=2048) {
+        auto r=memory(room,1152,spare); r.otherPercent=gpu; r.codecPercent=vc; return r;
+    };
+    for (int ceiling=1;ceiling<=99;++ceiling) {
+        expect(allowedDuty(ceiling,0,24.99)==std::min(ceiling,84),"idle codec");
+        expect(allowedDuty(ceiling,-1,25.)==std::min(ceiling,52),"codec pacing");
+        expect(allowedDuty(ceiling,0,74.99)==std::min(ceiling,52),"no boost under video load");
+        expect(allowedDuty(ceiling,0,75.)==std::min(ceiling,36),"busy codec");
+    }
+    Mock start;
+    auto acquire=start.wait(Phase::Acquire,[&](auto t) {
+        return t<500?sample(8,80):t<1000?sample(25,61):sample(10,61);
+    });
+    expect(!acquire.handoff && acquire.elapsedMs==1375,"media startup dwell");
+    Mock running;
+    auto open=running.wait(Phase::Submit,[&](auto){return sample(39,84,2304,768);});
+    expect(!open.handoff && !open.sleeps,"lost available media window");
+    for (auto blocked:{sample(40,61),sample(8,85),sample(8,61,2303),sample(8,61,4096,767)}) {
+        Mock m;
+        auto pause=m.wait(Phase::Submit,[&](auto t){
+            if (!t) return blocked;
+            if (t<500) return sample(10,80);
+            if (t<1000) return sample(10,61,2559);
+            if (t<1500) return sample(10,61,2560,895);
+            return sample(10,61,2560,896);
+        });
+        expect(!pause.handoff && pause.elapsedMs==1750,"media reopening thresholds");
+    }
+    Mock busy;
+    auto release=busy.wait(Phase::Submit,[&](auto){return sample(12,95);});
+    expect(release.handoff && release.elapsedMs==120000,"saturated codec");
+}
 static void boundaries() {
     for (int ceiling=1;ceiling<100;++ceiling) {
         expect(allowedDuty(ceiling,0)==std::min(ceiling,84),"post-wait ceiling");
@@ -223,6 +284,8 @@ static void lagSweep() {
     }
 }
 int main() try {
+    codecWindows();
+    std::puts("PASS engine grouping, codec pacing, memory headroom and saturated media");
     boundaries();
     faults();
     lagSweep();

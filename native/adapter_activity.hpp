@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "runtime.hpp"
-#include <array>
+#include "engine_pressure.hpp"
 #include <chrono>
 #include <cstddef>
 #include <cwchar>
@@ -25,7 +25,7 @@ class AdapterActivity {
     std::wstring deviceMatch, self;
     std::vector<std::max_align_t> scratch;
     Clock::time_point next{};
-    double cached=100.;
+    gaps::EnginePressure cached{100.,100.};
     unsigned invalidIntervals=0;
 public:
     AdapterActivity()=default;
@@ -47,7 +47,8 @@ public:
         // Rate counters need two samples before the first estimate.
         next=Clock::now()+std::chrono::milliseconds(120);
     }
-    double otherPercent() {
+    double codecPercent() const { return cached.codec; }
+    gaps::EnginePressure pressure() {
         const auto now=Clock::now();
         if (now<next) return cached;
         if (!engines || PdhCollectQueryData(query)!=ERROR_SUCCESS)
@@ -61,7 +62,7 @@ public:
                 // Block work, reacquire a fresh interval and fail closed
                 // if readings don't recover within four more samples.
                 next=now+std::chrono::milliseconds(120);
-                return cached=100.;
+                return cached={100.,100.};
             }
             if (status==PDH_MORE_DATA) {
                 // A new instance may appear between the size and data requests.
@@ -71,7 +72,7 @@ public:
                 continue;
             }
             if (status!=ERROR_SUCCESS || !values || !count || count>bytes/sizeof(*values)) break;
-            std::array<double,256> use{};
+            gaps::EngineTotals use;
             bool seen=false, missing=false;
             for (DWORD i=0;i<count;++i) {
                 const auto& item=values[i];
@@ -84,7 +85,7 @@ public:
                 if (tail.empty() || tail.front()<L'0' || tail.front()>L'9') continue;
                 while (!tail.empty() && tail.front()>=L'0' && tail.front()<=L'9') {
                     engine=engine*10+size_t(tail.front()-L'0');
-                    if (engine>=use.size()) throw std::runtime_error("GPU engine index out of range");
+                    if (engine>=use.capacity) throw std::runtime_error("GPU engine index out of range");
                     tail.remove_prefix(1);
                 }
                 if (!tail.starts_with(L"_engtype_")) continue;
@@ -99,13 +100,12 @@ public:
                 const auto value=item.FmtValue.doubleValue;
                 if (!std::isfinite(value) || value<0) { missing=true; continue; }
                 seen=true;
-                use[engine]+=value;
+                use.add(engine,tail,value);
             }
             if (!seen && !missing) break;
             invalidIntervals=0;
             next=now+std::chrono::milliseconds(120);
-            cached=missing?100.:0.;
-            for (double v:use) if (v>cached) cached=v;
+            cached=missing?gaps::EnginePressure{100.,100.}:use.pressure();
             return cached;
         }
         throw std::runtime_error("No usable engine data for this adapter");

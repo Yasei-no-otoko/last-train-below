@@ -1259,7 +1259,8 @@ bool Renderer::Impl::awaitGap(gaps::Phase phase, Trace& trace, int sample) {
                          static_cast<unsigned long long>(room>>20));
             std::fflush(stderr);
         }
-        return gaps::Reading{room,trace.vramBytes,trace.budgetBytes,activity.otherPercent()};
+        const auto engines=activity.pressure();
+        return gaps::Reading{room,trace.vramBytes,trace.budgetBytes,engines.ordinary,engines.codec};
     },[] {
         return std::chrono::duration_cast<std::chrono::milliseconds>(
             Clock::now().time_since_epoch()).count();
@@ -1293,7 +1294,7 @@ Trace Renderer::Impl::render(const Input& input) {
             if (awaitGap(gaps::Phase::Submit,trace,sample)) pacing.restartClock();
             const auto recent=gapResume==Clock::time_point{}?-1:
                 std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-gapResume).count();
-            pacing.limit(gaps::allowedDuty(options.captureDuty,recent));
+            pacing.limit(gaps::allowedDuty(options.captureDuty,recent,activity.codecPercent()));
         } else if (options.captureDuty && sample%4==0) {
             trace.vramAvailable=false;
             captureBudget.sample(trace);

@@ -10,13 +10,17 @@ constexpr uint64_t MiB=1ull<<20;
 constexpr int pollMs=125;
 // The user's ceiling can be used in short openings after a pressure
 // pause. Sustained work remains capped even on an otherwise idle adapter.
-inline int allowedDuty(int ceiling, int64_t sinceResumeMs) {
+inline int allowedDuty(int ceiling, int64_t sinceResumeMs, double codecPercent=0.) {
+    // Codec work can overlap 3D but still competes for memory and power.
+    if (codecPercent>=75.) return std::min(ceiling,36);
+    if (codecPercent>=25.) return std::min(ceiling,52);
     return std::min(ceiling,sinceResumeMs>=0 && sinceResumeMs<3000?84:64);
 }
 enum class Phase { Acquire, Setup, Submit };
 struct Reading {
     uint64_t freeBytes, usedBytes, budgetBytes;
     double otherPercent=0;
+    double codecPercent=0;
 };
 struct Outcome {
     bool handoff;
@@ -49,7 +53,8 @@ public:
                 throw std::runtime_error("Invalid capture gap clock");
             if (!r.budgetBytes)
                 throw std::runtime_error("Missing capture gap budget");
-            if (!std::isfinite(r.otherPercent) || r.otherPercent<0.)
+            if (!std::isfinite(r.otherPercent) || r.otherPercent<0. ||
+                !std::isfinite(r.codecPercent) || r.codecPercent<0.)
                 throw std::runtime_error("Missing engine activity reading");
             const bool fresh=now-previous<=3*pollMs;
             if (!fresh) good=0;
@@ -59,7 +64,8 @@ public:
             bool ready=false;
             if (acquire) {
                 // No large allocations yet. Never count shared memory.
-                ready=r.freeBytes>=3072*MiB && spare>=2048*MiB && r.otherPercent<25.;
+                ready=r.freeBytes>=3072*MiB && spare>=2048*MiB &&
+                      r.otherPercent<25. && r.codecPercent<80.;
             } else {
                 // A genuine process budget problem or near exhaustion
                 // releases the scene immediately. Sleeping reserves no
@@ -76,9 +82,12 @@ public:
                     if (lowSince<0) lowSince=now;
                     if (now-lowSince>=12'000) return {true,elapsed,sleeps};
                 } else lowSince=-1;
-                if (fresh && !sleeps && room>=1664*MiB && reserve>=512*MiB && r.otherPercent<40.)
+                const bool media=r.codecPercent>=25.;
+                if (fresh && !sleeps && room>=(media?2304:1664)*MiB &&
+                    reserve>=(media?768:512)*MiB && r.otherPercent<40. && r.codecPercent<85.)
                     return {false,elapsed,0};
-                ready=room>=1792*MiB && reserve>=640*MiB && r.otherPercent<25.;
+                ready=room>=(media?2560:1792)*MiB && reserve>=(media?896:640)*MiB &&
+                      r.otherPercent<25. && r.codecPercent<80.;
             }
             good=ready && fresh?good+1:0;
             if (good>=(acquire?4u:3u)) return {false,elapsed,sleeps};
