@@ -98,9 +98,11 @@ function refresh() {
   $('ending').hidden = ui()!=='ended';
   $('fallback').hidden = ui()!=='fallback';
   $('accessible').hidden = !ready();
-  const movieOnly = !engine && !connecting;
-  $('platformKeys').hidden=$('livePremise').hidden=movieOnly;
+  const onboard = joined && !film && ui()==='playing';
+  const movieOnly = (film && ui()==='playing') || (!engine && !connecting);
+  $('platformKeys').hidden=$('livePremise').hidden=movieOnly || onboard;
   $('filmKeys').hidden=$('filmPremise').hidden=!movieOnly;
+  $('onboardKeys').hidden=$('onboardPremise').hidden=!onboard;
   $('againFilm').hidden = !engine;
   $('cc').hidden = ui()!=='playing' || !film;
   $('cc').setAttribute('aria-pressed',String(showCaptions));

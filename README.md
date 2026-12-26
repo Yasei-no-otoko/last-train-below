@@ -9,11 +9,12 @@ One little amber fish is on the wrong side of the doors.
 
 [![A train made of silver fish waits at a platform in a giant kelp forest](web/assets/arrival.jpg)](https://last-train-below.yasei-no-otoko.chatgpt.site/)
 
-Hold **Space** or press and hold the scene. Try letting go early. You can
-hear one fish call and the other answer. A single tap also works from the
-**Journey details** menu. Headphones help.
+Hold **Space** or press and hold the scene. Let go early to hear water
+rush back. While you wait, listen for one fish to call and the other to
+answer. A single tap also works from the **Journey details** menu.
+Headphones help.
 
-**S** brings the departure board close enough to read. The train joins
+Hold **S** to read the departure board. The train joins
 California High-Speed Rail at Gilroy, a detail only possible on this
 imaginary timetable. No transfers. No surfacing.
 
@@ -30,7 +31,8 @@ imaginary timetable. No transfers. No surfacing.
 | [Film](https://last-train-below.yasei-no-otoko.chatgpt.site/?film=1) | A continuous camera move through the same 3D station. The browser renders it live in SDR. A [small video](https://last-train-below.yasei-no-otoko.chatgpt.site/?fallback) is available without WebGPU. |
 
 Use **Shift** and the pointer to look around, **F** for the film, **P** to
-pause, **M** for sound and **R** to return to the platform.
+pause, **M** for sound and **R** to restart. In the Windows player, **F**
+switches back from the film to the platform.
 See the [browser guide](docs/WEB.md) and [Windows performance measurements](docs/PERFORMANCE.md).
 
 ## Run it locally

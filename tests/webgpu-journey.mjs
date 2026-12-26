@@ -134,6 +134,9 @@ async function portrait() {
   }
   await loc('#info').tap();
   await loc('#ticket[open]').waitFor();
+  await visible('platformKeys');
+  await hidden('onboardKeys');
+  await hidden('filmKeys');
   await loc('#accessible').tap();
   await hidden('ticket');
   await state('playing');
@@ -208,6 +211,11 @@ async function desktop() {
   const paused = await freeze();
   await click('info');
   await loc('#ticket[open]').waitFor();
+  await visible('onboardKeys');
+  await visible('onboardPremise');
+  await hidden('platformKeys');
+  await hidden('filmKeys');
+  await hidden('accessible');
   await click('dismiss');
   await hidden('ticket');
   assert.equal(await freeze(), paused, 'Closing details over a paused film resumed it');
@@ -227,6 +235,15 @@ async function desktop() {
   await state('playing');
   await advance(0);
   assert.equal(await loc('#timeline').evaluate(el => el.max), 72);
+  await click('info');
+  await loc('#ticket[open]').waitFor();
+  await visible('filmKeys');
+  await visible('filmPremise');
+  await hidden('platformKeys');
+  await hidden('onboardKeys');
+  await hidden('accessible');
+  await click('dismiss');
+  await hidden('ticket');
   await loc('body.idle').waitFor();
   await hidden('pause');
   await page.mouse.move(233, 174);

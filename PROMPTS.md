@@ -1,8 +1,8 @@
 # Last Train Below · Production prompts
 
 The starting image was a railway station under the sea. The exercise was to
-make opening a door matter. In the finished scene, the player holds a train
-of fish together just long enough for the last passenger to get aboard.
+make opening a door matter. In the finished scene, the player holds the
+doors apart long enough for the two amber fish to meet.
 
 These are excerpts from the creator's actual inputs to GPT-6.3 Astra in
 OpenAI Codex, in production order. The Japanese passages preserve the original
