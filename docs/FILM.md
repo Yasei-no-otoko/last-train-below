@@ -209,6 +209,66 @@ cl /nologo /std:c++20 /W4 /WX /fp:precise /O2 /EHsc tests/capture_gaps.cpp /Fo:b
 .\build\film-test\gaps.exe
 ~~~
 
+### Keeping complete frames in host memory
+
+For a long exposure, a protective stop near the end of a one-second
+section can cost up to 59 completed frames. The optional
+`--retain-frames` setting keeps the already completed frames of that
+section in system RAM. The GPU still holds just one FP32 exposure sum.
+This setting leaves the adapter budget and all stop thresholds unchanged.
+
+Install `psutil==7.1.0` for the memory check. Use a source build with
+Direct3D 12, `--capture-gaps`, one-second sections and an explicit
+72-entry plan. In a new folder, the following example renders just the
+second beginning at frame 900.
+
+~~~powershell
+$work = Join-Path $HOME 'Videos\LastTrainBelow\retained'
+$plan = (@(512) * 72) -join ','
+$shared = @('--output', $work, '--api', 'dx12', '--chunk-seconds', '1',
+            '--capture-duty', '54', '--share-gpu', '--capture-gaps',
+            '--section-samples', $plan, '--replan-unfinished',
+            '--retain-frames', '--sections', '15')
+python -B tools/film.py checkpoints @shared
+~~~
+
+The [frame store](../tools/film_retain.py) copies each complete RGBA16F
+image before the grade. At 4K the first 59 frames take 3,733.6 MiB in
+total. The cache starts only when available RAM exceeds the whole section
+by 18 GiB. Under 16 GiB it releases its copies. On success it leaves no
+extra files. A process crash loses the in-memory copies.
+
+A completed fence wait of 1.5 seconds or longer stops the capture.
+The store requires the corresponding exit message, an ordered list of
+complete exposures and zero bytes from the interrupted frame. It can
+then save those complete exposures to a raw file and a checked JSON
+record under `safety`. A device loss, failed fence, partial image or
+missing receipt rules out recovery. The job always exits with an error
+when interrupted.
+
+Inspect the diagnostic log and the system before proceeding. If the
+device is healthy and contention has cleared, take the ID printed after
+`Stored complete frames for separate review`. Keep the original folder,
+renderer, full sample plan and single section number. To explicitly use
+that ID, run the following command with the options above.
+
+~~~powershell
+$id = Read-Host 'Reviewed prefix ID'
+python -B tools/film.py checkpoints @shared --resume-prefix $id
+~~~
+
+The loader checks the log, the source identity, the entire raw file
+and each image hash before launching the renderer. The first new exposure
+starts at the first missing frame. The usual grade, FFV1 round trip and
+pixel verification cover the whole second. The raw pair is retained for
+inspection. Use only files from your own trusted capture directory.
+Neither an incomplete FFV1 stream nor a raw file alone is a checkpoint.
+
+Run `python -B tests/film_retain_test.py` for CPU-only tests. The tests
+compare the decoded pixels, frame records and light measurements with a
+continuous capture after one and two interruptions. They also cover
+memory pressure, device errors, altered records and damaged raw inputs.
+
 ### What the renderer writes
 
 Each section calls the renderer with zero-based frame numbers. A typical command

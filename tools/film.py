@@ -5,6 +5,7 @@ from dataclasses import replace
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import wave
@@ -241,6 +242,10 @@ def main():
                    help="with --capture-duty and multiple samples, wait for adapter memory")
     p.add_argument("--capture-gaps", action="store_true",
                    help="with --share-gpu on DX12, pause between sample groups under pressure")
+    p.add_argument("--retain-frames", action="store_true",
+                   help="keep completed frames of a one-second shared DX12 section in host RAM")
+    p.add_argument("--resume-prefix",
+                   help="ID of a reviewed raw prefix for one unfinished section")
     sampling = p.add_mutually_exclusive_group()
     sampling.add_argument("--samples", type=int, help="samples averaged by renderer, default 8")
     sampling.add_argument("--section-samples", type=lambda s: tuple(map(int, s.split(","))),
@@ -261,6 +266,27 @@ def main():
         p.error("--sections applies to checkpoints only")
     if args.replan_unfinished and (args.section_samples is None or args.command == "doctor"):
         p.error("--replan-unfinished requires --section-samples and a capture, encode or verify command")
+    capture_class = Capture
+    if args.resume_prefix is not None and not args.retain_frames:
+        p.error("--resume-prefix requires --retain-frames")
+    if args.retain_frames:
+        if not (args.command in ("all", "checkpoints") and args.api == "dx12" and
+                args.capture_gaps and args.share_gpu and args.capture_duty and
+                args.replan_unfinished and args.chunk_seconds == 1):
+            p.error("--retain-frames requires one-second capture with --api dx12, --capture-gaps, "
+                    "--share-gpu, --capture-duty and --replan-unfinished")
+        if args.resume_prefix is not None and not (
+                args.command == "checkpoints" and args.sections and len(args.sections) == 1 and
+                re.fullmatch(r"[0-9]{6}-[a-f0-9]{32}", args.resume_prefix) and
+                int(args.resume_prefix[:6]) == args.sections[0] * FPS):
+            p.error("--resume-prefix must name a prefix for exactly one selected section")
+        try:
+            from psutil import virtual_memory
+            virtual_memory()
+        except ImportError:
+            p.error("Install psutil for the optional host memory check")
+        from film_retain import PrefixCapture
+        capture_class = PrefixCapture
     require(1 <= args.threads <= numba.config.NUMBA_NUM_THREADS, "invalid CPU worker count")
     require(0 <= args.crf <= 51, "invalid CRF")
     numba.set_num_threads(args.threads)
@@ -269,11 +295,15 @@ def main():
     folder.mkdir(exist_ok=True, parents=True)
     audio = args.audio or folder.parent / "audio/film.wav"
     cut_audio = args.cut_audio or audio.with_name("cut.wav")
-    job = Capture(ffmpeg, folder, args.renderer.resolve(), args.api,
-                  args.section_samples or args.samples, args.threads,
-                  spec=Spec(chunk=args.chunk_seconds*FPS), replan=args.replan_unfinished,
-                  capture_duty=args.capture_duty, share_gpu=args.share_gpu,
-                  capture_gaps=args.capture_gaps)
+    job = capture_class(ffmpeg, folder, args.renderer.resolve(), args.api,
+                        args.section_samples or args.samples, args.threads,
+                        spec=Spec(chunk=args.chunk_seconds*FPS), replan=args.replan_unfinished,
+                        capture_duty=args.capture_duty, share_gpu=args.share_gpu,
+                        capture_gaps=args.capture_gaps)
+    if args.resume_prefix is not None:
+        if args.sections[0] * FPS in job.present():
+            p.error("The specified section already has a checkpoint or receipt")
+        job.recover_id = args.resume_prefix
     if args.command == "doctor":
         return doctor(ffmpeg, folder, job.renderer, args.threads)
     if args.command in ("checkpoints", "all"):
