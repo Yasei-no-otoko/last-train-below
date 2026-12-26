@@ -111,6 +111,17 @@ class FilmTests(unittest.TestCase):
                 read(job)
             self.assertEqual(len(job.starts), 3)
             job = Interrupted(Path(tmp))
+            job.capture_duty = 45
+            with self.assertRaises(EOFError):
+                read(job)
+            self.assertEqual(job.starts, [(21, 10)])
+            logs = list((Path(tmp) / "diagnostics").glob("000021.*.log"))
+            self.assertEqual(len(logs), 1)
+            self.assertEqual(logs[0].read_text().strip(), fence)
+            with job.renderer_log(21) as second:
+                self.assertNotEqual(second.name, str(logs[0]))
+            self.assertEqual(logs[0].read_text().strip(), fence)
+            job = Interrupted(Path(tmp))
             with self.assertRaisesRegex(ValueError, "changed before retry"):
                 read(job, {"files": "wrong"})
             self.assertEqual(job.starts, [(21, 10)])
@@ -235,7 +246,9 @@ class FilmTests(unittest.TestCase):
                     cmd.extend(["--replan-unfinished", "--section-samples", "256,1024,128"])
                 # The CLI receives a transferred set with no renderer installed.
                 def factory(*params, **kw):
-                    return Capture(*params, **kw, spec=SMALL)
+                    self.assertEqual(kw["spec"], Spec())
+                    kw["spec"] = SMALL
+                    return Capture(*params, **kw)
                 with patch.object(film, "Capture", factory), patch.object(sys, "argv", cmd):
                     film.main()
 
@@ -344,6 +357,37 @@ class FilmTests(unittest.TestCase):
         self.assertEqual(actual, [i for a, b in s.cuts for i in range(a, b, 2)])
         self.assertIn(11 * 60, actual)
         self.assertEqual(actual[-1], 68 * 60 - 2)
+
+    def test_paced_sections(self):
+        expected = [i for a, b in Spec().cuts for i in range(a, b, 2)]
+        for seconds in (1, 2, 4):
+            spec = Spec(chunk=60 * seconds)
+            self.assertEqual(len(list(spec.sections())), 72 // seconds)
+            samples = [128 if i == 0 else 512 for i, _ in spec.sections()]
+            job = Capture(None, Path("."), Path("player"), "dx12", samples, 2,
+                          spec, capture_duty=53)
+            self.assertEqual([i + n for i, a, b in film.cut_spans(spec)
+                              for n in range(a, b, 2)], expected)
+            for start, count in spec.sections():
+                cmd = job.renderer_cmd(start, count)
+                self.assertEqual(cmd[cmd.index("--samples") + 1], "128" if start == 0 else "512")
+                self.assertEqual(cmd[-2:], ["--capture-duty", "53"])
+            with self.assertRaises(ValueError):
+                job.renderer_cmd(spec.chunk - 1, 2)
+        for pct in (-1, .1, True, 100, 200):
+            with self.assertRaises(ValueError):
+                Capture(None, Path("."), None, "dx12", 1, 2, capture_duty=pct)
+        cmd = Capture(None, Path("."), None, "dx12", 1, 2).renderer_cmd(0, 1)
+        self.assertNotIn("--capture-duty", cmd)
+        self.assertNotIn("--share-gpu", cmd)
+        guarded = Capture(None, Path("."), None, "dx12", 256, 2,
+                          capture_duty=53, share_gpu=True)
+        self.assertEqual(guarded.renderer_cmd(0, 1)[-3:],
+                         ["--capture-duty", "53", "--share-gpu"])
+        for duty, samples in [(0, 2), (53, 1), (53, [2, 1, 2])]:
+            with self.assertRaisesRegex(ValueError, "--share-gpu"):
+                Capture(None, Path("."), None, "dx12", samples, 2, SMALL,
+                        capture_duty=duty, share_gpu=True)
 
     def test_grade(self):
         raw = np.ones((4, 8, 4), dtype="<f2")

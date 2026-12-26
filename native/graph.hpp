@@ -47,9 +47,10 @@ class Graph {
     uint32_t poolSlots=0;
 public:
     const int width, height, samples;
-    const bool hdr, offline, light;
-    Graph(int w, int h, int n, bool h10, bool filmOutput, bool low):
-        width(w), height(h), samples(n), hdr(h10), offline(filmOutput), light(low) {}
+    const bool hdr, offline, light, reuseFilmImages;
+    Graph(int w, int h, int n, bool h10, bool filmOutput, bool low, bool recycle=false):
+        width(w), height(h), samples(n), hdr(h10), offline(filmOutput), light(low),
+        reuseFilmImages(recycle && filmOutput && n>1) {}
 
     // slot >= 0 binds a region in train::data(slot). bytes==0 infers the whole slot.
     // Slots 1 (vertex) and 2 (index) are immutable. Slots 0/3/4/5 are refreshed
@@ -88,6 +89,7 @@ public:
     // rays. End repeats the enclosed commands until both queues are empty.
     void beginOit(std::string params="oitParams", std::string counts="oitCounts", std::string stats="oitStats");
     void endOit();
+    void filmAccumulator();
 
     struct Resource {
         std::string name;

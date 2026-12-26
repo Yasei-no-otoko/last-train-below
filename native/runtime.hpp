@@ -15,6 +15,10 @@ struct Options {
     std::filesystem::path assets, shaders, capture, benchmark, hudAtlas;
     std::string api, captureSource="scene";
     int width=1920, height=1080, start=0, frames=0, samples=1, warmup=0;
+    int captureDuty=0;
+    bool shareGpu=false;
+    std::string captureUid;
+    uint32_t captureDriver=0;
     double fps=60, shutter=180;
     bool film=false, light=false, hdr=false, mute=false, vsync=true, noHud=false;
     bool validation=false, apiValidation=false, profile=false, probe=false, strictOit=false;

@@ -2,6 +2,7 @@
 #include "runtime.hpp"
 #include "audio/engine.hpp"
 #include "telemetry.hpp"
+#include "capture_pacing.hpp"
 #include "hud.hpp"
 #include <algorithm>
 #include <fstream>
@@ -60,6 +61,8 @@ Offline and measurement options
   --capture-source NAME             Default scene is linear Rec.709, diffuse white = 1.0.
                                      Use present for encoded SDR or linear scRGB display output.
   --samples N --shutter DEGREES     Film capture only. FP32 accumulation with shutter jitter.
+  --capture-duty PERCENT            Pace offline film samples using the GPU clock (1 to 99).
+  --share-gpu                       Wait for adapter memory and yield it under pressure.
   --benchmark FILE.json             Headless fixed-rate run. Specify --film to follow the film.
   --warmup N --profile              Unmeasured warmup and optional per-pass GPU timestamps.
   --strict-oit                      Check every layer batch before starting postprocessing.
@@ -112,6 +115,8 @@ Launch arguments(int argc, wchar_t** argv) {
         else if (key==L"--frames") o.frames=integer(1,1000000);
         else if (key==L"--warmup") o.warmup=integer(0,100000);
         else if (key==L"--samples") o.samples=integer(1,4096);
+        else if (key==L"--capture-duty") o.captureDuty=integer(1,99);
+        else if (key==L"--share-gpu") o.shareGpu=true;
         else if (key==L"--fps") o.fps=number(1,240);
         else if (key==L"--shutter") o.shutter=number(0,360);
         else if (key==L"--capture") o.capture=arg();
@@ -158,6 +163,11 @@ Launch arguments(int argc, wchar_t** argv) {
     if (o.api!="dx12" && o.api!="vulkan") throw std::invalid_argument("--api must be dx12 or vulkan");
     if (o.samples!=1 && (!o.film || o.capture.empty() || o.captureSource!="scene"))
         throw std::invalid_argument("Multiple samples require --film --capture FILE with scene output");
+    if (o.captureDuty && (!o.film || o.capture.empty() || o.captureSource!="scene" ||
+                          !o.benchmark.empty() || o.probe || o.warmup))
+        throw std::invalid_argument("Capture pacing requires an offline film without benchmarking");
+    if (o.shareGpu && (!o.captureDuty || o.samples<2 || o.width>3840 || o.height>2160))
+        throw std::invalid_argument("--share-gpu needs paced multi-sample capture up to 3840 x 2160");
     if (o.benchmark==L"-" || (!o.benchmark.empty() && o.benchmark==o.capture))
         throw std::invalid_argument("Use a distinct JSON file for --benchmark");
     if (launch.hidden && !o.frames) throw std::invalid_argument("--hidden requires --frames N");
@@ -301,7 +311,7 @@ std::unique_ptr<Renderer> openRenderer(Launch& launch, HWND window) {
     try {
         return std::make_unique<Renderer>(launch.opt,window);
     } catch (const std::exception& e) {
-        if (!launch.automatic) throw;
+        if (!launch.automatic || launch.opt.captureDuty) throw;
         launch.opt.api=launch.opt.api=="vulkan"?"dx12":"vulkan";
         std::fprintf(stderr,"%s. Trying %s instead.\n",e.what(),launch.opt.api.c_str());
         return std::make_unique<Renderer>(launch.opt,window);
@@ -344,8 +354,45 @@ void headless(Launch& launch) {
     const auto startUnixUs=std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
     const auto measuredStart=Clock::now();
+    int yields=0;
     for (int i=0;i<opt.frames;++i) {
-        auto t=renderer->render(frameInput(launch,opt.start+i,i==0));
+        if (opt.captureDuty) {
+            std::fprintf(stderr,"Capture frame %d, %d samples, duty %d%%\n",
+                         opt.start+i,opt.samples,opt.captureDuty);
+            std::fflush(stderr);
+        }
+        auto input=frameInput(launch,opt.start+i,i==0);
+        Trace t;
+        for (;;) {
+            try {
+                t=renderer->render(input);
+                break;
+            } catch (const CapturePressure&) {
+                // A voluntary handoff, with no outstanding GPU commands.
+                // No partial image has been sent down the capture pipe.
+                const auto before=renderer->info();
+                renderer.reset();
+                if (!opt.shareGpu || ++yields>4)
+                    throw std::runtime_error("GPU memory pressure persisted");
+                std::fprintf(stderr,"Released scene at frame %d, handoff %d of 4\n",opt.start+i,yields);
+                std::fflush(stderr);
+                waitForMemory(before,40);
+                opt.captureUid=before.uid;
+                opt.captureDriver=before.driver;
+                renderer=openRenderer(launch,nullptr);
+                const auto& after=renderer->info();
+                if (after.uid!=before.uid || after.driver!=before.driver)
+                    throw std::runtime_error("Capture adapter or driver changed");
+                input.reset=true;
+            }
+        }
+        if (opt.captureDuty) {
+            std::fprintf(stderr,"Exposure %d GPU %.2f ms, wall %.2f ms, wait %.2f ms, local %llu/%llu MiB\n",
+                         opt.start+i,t.gpuMs,t.wallMs,t.waitMs,
+                         static_cast<unsigned long long>(t.vramBytes>>20),
+                         static_cast<unsigned long long>(t.budgetBytes>>20));
+            std::fflush(stderr);
+        }
         t.elapsedMs=std::chrono::duration<double,std::milli>(Clock::now()-measuredStart).count();
         telemetry.sample(t);
         if (stream) renderer->capture(stream);

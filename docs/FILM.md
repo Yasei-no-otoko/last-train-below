@@ -51,10 +51,97 @@ reunion first, render section 8. One process should write a given output directo
 at a time.
 
 For a variable budget use --section-samples in place of --samples. Pass
-one comma-separated list of 18 powers of two between 1 and 4096, in order
-from the start of the film. Keep the full list even when rendering a single
-section. [Camera sampling](FILM_SAMPLING.md) describes which counts use the
+one comma-separated list of powers of two between 1 and 4096, in order
+from the start of the film. Use one value per section, 18 by default.
+Keep the full list even when rendering a single section.
+[Camera sampling](FILM_SAMPLING.md) describes which counts use the
 fitted sample tables. By default a changed plan requires a new output directory.
+
+### Sharing the GPU during a long capture
+
+The current source build supports paced capture. Build the executable from
+this revision before using the new flags. The v1.0.0 player predates them.
+The following example produces a single second in a separate directory.
+
+~~~powershell
+$shortDir = Join-Path $HOME 'Videos\LastTrainBelow\paced'
+$short = @('--output', $shortDir, '--api', 'dx12', '--samples', '256',
+           '--chunk-seconds', '1', '--capture-duty', '53', '--share-gpu')
+python -B tools/film.py checkpoints @short --sections 0
+~~~
+
+Choose one, two or four seconds per checkpoint for 72, 36 or 18 sections.
+Keep that choice through capture, encode and verification. Every checkpoint
+has its own lossless stream and receipt. A shorter checkpoint limits the
+work lost to an interruption. The film and the edit use the same 4,320
+source positions and audio timing at all three sizes.
+
+The optional duty setting takes a percentage from 1 to 99. After each
+group of up to four shutter samples, the player measures its graphics
+queue time and waits on a process-local timer if the group ran ahead.
+For example, 53 targets 53 ms of measured GPU time in 100 ms of wall time.
+Scheduling and other GPU work affect both clocks. Individual sleeps are
+bounded at one second. This setting cannot enforce a system-wide limit.
+It changes the gaps between submissions, leaving shutter times and weights
+intact. A different percentage can be used when resuming the same build.
+
+In this mode the player checks its DXGI local memory budget before each
+group and stops if the reading fails or less than 512 MiB remains in that
+process budget. A fence wait of at least 250 ms adds a half-second pause.
+A wait of 1.5 seconds or longer stops the job. These are conservative
+capture choices. The operating system and driver settings stay unchanged.
+Paced capture stops on a renderer failure, including errors during setup.
+Inspect the last frame, sample, timing and adapter diagnostics before
+resuming. The wait checks take effect when a fence wait returns.
+For each paced launch the Python tool prints a unique log name under
+`diagnostics` in the output directory. Follow that file with
+`Get-Content -LiteralPath $logPath -Tail 8 -Wait` in another terminal
+to see current frames and waits. The console summary follows after the
+player exits. Keep local diagnostics private.
+
+The extra --share-gpu switch is for a discrete Windows GPU with at least
+4 GiB of dedicated memory, a working GPU Adapter Memory performance counter
+and a multi-sample film exposure up to 3840 × 2160. It checks the adapter's
+total dedicated usage separately from the [DXGI memory budget](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_4/ns-dxgi1_4-dxgi_query_video_memory_info)
+for the current process. The thresholds below are for this scene. Other
+applications can change the available memory between readings.
+
+* Before allocating the scene, wait for at least 3 GiB of unused adapter
+  memory across ten readings one second apart. After a low reading, require
+  40 consecutive qualifying readings. Each wait has a one-hour limit.
+  Require 2 GiB of room in the process budget before allocation and check
+  both counters again before uploading the scene.
+* During an exposure, read adapter usage at most four times a second. If
+  less than 1 GiB remains on the adapter, or the process has less than
+  512 MiB in its budget, check the queue and release the scene. Wait for
+  40 qualifying readings before reopening on the same adapter and driver.
+  The new player does its own ten-reading setup check as well.
+  Discard the unfinished exposure and integrate that frame again from
+  the first sample. No partial pixels go to the film writer.
+* Allow four voluntary releases per player invocation. Errors, missing
+  telemetry and device loss stop capture. A failed player stays stopped.
+  If the computer is busy for long periods, wait for a quieter time.
+
+Sharing also reduces the number of full-size RGBA16F images from nine to
+five. At 3840 × 2160 the four omitted images total 253.125 MiB of texels
+before alignment and driver overhead. The same physical image holds motion,
+raw occlusion, water and finally the captured frame, in that order. The
+second shared image holds filtered occlusion until all transparency replays
+finish. Then the composite replaces it. The accumulated sum is still FP32.
+
+Keep the sharing option consistent within an output directory. The
+checkpoint identifies the shared layout. Run the [CPU graph test](../tests/film_graph.cpp)
+from a Visual Studio x64 Developer PowerShell at the repository root.
+
+~~~powershell
+New-Item -ItemType Directory -Path build/film-test -Force | Out-Null
+Push-Location build/film-test
+cl.exe /nologo /std:c++20 /W4 /utf-8 /EHsc /permissive- /I../.. ../../tests/film_graph.cpp ../../native/graph.cpp ../../native/scene.cpp /Fe:film_graph.exe
+if ($LASTEXITCODE -eq 0) { .\film_graph.exe }
+Pop-Location
+~~~
+
+### What the renderer writes
 
 Each section calls the renderer with zero-based frame numbers. A typical command
 inside the tool is shown here for reference. It emits binary bytes on stdout.
@@ -69,7 +156,7 @@ The input has linear BT.709 primaries after exposure and before the display curv
 In multisample captures the fourth lane carries the negative radius used
 by [finite-pupil reconstruction](FILM_RECONSTRUCTION.md). This is applied
 once before the grade. The renderer has a 60-second GPU fence wait. If
-it exits with the explicit fence timeout, the tool discards the unfinished
+an unpaced run exits with the explicit fence timeout, the tool discards the unfinished
 frame, verifies the source hashes and relaunches at that exact frame. It
 allows two restarts per section. Offline frames use absolute shutter times
 and have no temporal history. Device loss, other short reads, trailing
@@ -220,7 +307,7 @@ section to check its pixel hash.
 On a calibrated HDR-capable display, enable HDR and review the 2160p file in a
 player that outputs PQ or properly mapped scRGB. Check the sign at 11 seconds,
 the opening at 32 seconds and the tail at 66 seconds. Watch for clipped lettering,
-dark-water banding, halos, flicker and any discontinuity at four-second boundaries.
+dark-water banding, halos, flicker and discontinuities at checkpoint boundaries.
 Repeat the review with the SDR short on an SDR display.
 
 After upload and processing, look for the HDR label in the YouTube quality menu

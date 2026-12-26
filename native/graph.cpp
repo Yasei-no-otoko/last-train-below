@@ -55,6 +55,14 @@ void Graph::indexed(std::string vs, std::string ps, Bindings bindings, Targets c
     draw(std::move(vs),std::move(ps),std::move(bindings),std::move(colors),std::move(depth),drawIndex,0,flags);
     passes.back().kind=Pass::Kind::Indexed;
 }
+void Graph::filmAccumulator() {
+    if (!offline || samples<=1) throw std::invalid_argument("Expected a multi-sample film");
+    buffer("$sampleInfo",16);
+    buffer("$totals",uint64_t(width)*height*16);
+    texture("$resolved",TextureFormat::RGBA16F,width,height);
+    compute("filmAccumulate",{cb("$sampleInfo"),read("scene"),write("$totals"),write("$resolved")},
+            (width+7)/8,(height+7)/8);
+}
 void Graph::clear(std::string bufferName) {
     Pass p;
     p.kind=Pass::Kind::Clear; p.shader=std::move(bufferName);

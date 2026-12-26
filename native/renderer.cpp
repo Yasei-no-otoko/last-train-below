@@ -3,6 +3,9 @@
 #include "runtime.hpp"
 #include "hud.hpp"
 #include "film_samples.hpp"
+#include "capture_pacing.hpp"
+#include "telemetry.hpp"
+#include <d3d12.h>
 
 #include <NRI.h>
 #include <Extensions/NRIDeviceCreation.h>
@@ -24,6 +27,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 
@@ -196,6 +200,8 @@ std::array<float,2> jitter(unsigned i, unsigned count) {
 struct Renderer::Impl {
     Options options;
     DeviceInfo hardware;
+    VideoTelemetry captureBudget;
+    AdapterMemory adapterMemory;
     std::atomic<uint32_t> errors{0};
     CoreInterface api{};
     SwapChainInterface flip{};
@@ -327,11 +333,26 @@ void Renderer::Impl::initialize(void* window) {
     id << std::hex << std::setfill('0') << std::setw(16) << adapter.uid.high << std::setw(16) << adapter.uid.low;
     hardware={adapter.name,id.str(),adapter.driverVersion,adapter.deviceId,caps->nriVersion,
               caps->other.timestampFrequencyHz,adapter.videoMemorySize,caps->shaderFeatures.rasterizedOrderedView,caps->features.timestamp};
+    if (!options.captureUid.empty())
+        require(hardware.uid==options.captureUid && hardware.driver==options.captureDriver,
+                "Capture adapter or driver changed");
     std::fprintf(stderr,"API=%s adapter=%s id=%s NRI=%u orderedViews=%d timestampHz=%llu\n",
         options.api.c_str(),hardware.adapter.c_str(),hardware.uid.c_str(),hardware.nriVersion,
         int(hardware.orderedViews),hardware.timestampHz);
     if (options.probe) return;
     require(hardware.timestamps && hardware.timestampHz,"GPU timestamps are unavailable");
+    if (options.captureDuty) captureBudget.open(hardware);
+    const auto checkRoom=[&](uint64_t reserve) {
+        Trace memory{};
+        captureBudget.sample(memory);
+        require(memory.vramAvailable && memory.budgetBytes>=memory.vramBytes+reserve,
+                "Insufficient process memory budget during setup");
+    };
+    if (options.shareGpu) {
+        waitForMemory(hardware,10);
+        adapterMemory.open(hardware);
+        checkRoom(2ull<<30);
+    }
     check(api.GetQueue(*device,QueueType::GRAPHICS,0,queue),"Graphics queue");
     check(api.CreateFence(*device,{},fence),"Execution fence");
     check(api.CreateCommandAllocator(*queue,arena),"Command allocator");
@@ -339,8 +360,13 @@ void Renderer::Impl::initialize(void* window) {
     if (window) setupDisplay(window);
     setupScene();
     deferred=canDefer();
+    require(!graph->reuseFilmImages || !deferred,"Shared film targets require strict layer completion");
     allocate();
     buildPasses();
+    if (options.shareGpu) {
+        checkRoom(512ull<<20);
+        require(adapterMemory.available()>=(1024ull<<20),"Adapter memory pressure before upload");
+    }
     uploadStatic();
     require(!errors.load(),"NRI validation failed during initialization");
 }
@@ -391,16 +417,11 @@ void Renderer::Impl::setupDisplay(void* window) {
 
 void Renderer::Impl::setupScene() {
     auto w=options.width, h=options.height;
-    graph=std::make_unique<Graph>(w,h,options.samples,options.hdr,options.offline(),options.light);
+    graph=std::make_unique<Graph>(w,h,options.samples,options.hdr,options.offline(),options.light,
+                                  options.shareGpu);
     Graph& g=*graph;
     sceneGraph(g);
-    if (options.samples>1) {
-        g.buffer("$sampleInfo",16);
-        g.buffer("$totals",uint64_t(w)*h*16);
-        g.texture("$resolved",TextureFormat::RGBA16F,w,h);
-        g.compute("filmAccumulate",{train::cb("$sampleInfo"),train::read("scene"),
-                  train::write("$totals"),train::write("$resolved")},(w+7)/8,(h+7)/8);
-    }
+    if (options.samples>1) g.filmAccumulator();
     if (!options.offline()) {
         g.texture(swapName,options.hdr?TextureFormat::RGBA16F:TextureFormat::RGBA8,w,h);
         if (chain && !options.noHud && !options.film && !options.headless()) addHudBlit(g,swapName);
@@ -865,19 +886,38 @@ void Renderer::Impl::endChunk(Trace* trace, bool present, bool delayPresent) {
         signals[1]={images[acquired].release,0,S::ALL};
         submit.signalFenceNum=2;
     }
-    check(api.QueueSubmit(*queue,submit),"Submit command buffer");
+    auto lost=[&] {
+        std::ostringstream reason;
+        reason << "Device lost during GPU submission " << serial;
+        if (options.api=="dx12") {
+            auto* dx=static_cast<ID3D12Device*>(api.GetDeviceNativeObject(device));
+            if (dx) reason << ", reason 0x" << std::hex << uint32_t(dx->GetDeviceRemovedReason());
+        }
+        throw std::runtime_error(reason.str());
+    };
+    const auto submitted=api.QueueSubmit(*queue,submit);
+    if (submitted==Result::DEVICE_LOST) lost();
+    check(submitted,"Submit command buffer");
     if (present && !delayPresent) queuePresent();
     const auto beforeWait=Clock::now();
     api.Wait(*fence,serial);
+    const auto waited=std::chrono::duration<double,std::milli>(Clock::now()-beforeWait).count();
     if (trace) {
-        trace->waitMs+=std::chrono::duration<double,std::milli>(Clock::now()-beforeWait).count();
+        trace->waitMs+=waited;
         ++trace->submissions;
     }
     // ID3D12Fence::GetCompletedValue uses UINT64_MAX for device removal.
     // A lost device must never authorize access to a readback buffer.
     const auto completed=api.GetFenceValue(*fence);
-    require(completed!=UINT64_MAX,"Device lost during GPU submission");
+    if (completed==UINT64_MAX) lost();
     require(completed>=serial,"GPU did not reach the completion fence");
+    if (options.captureDuty && waited>=250.) {
+        std::fprintf(stderr,"GPU wait %.1f ms at submission %llu\n",waited,
+                     static_cast<unsigned long long>(serial));
+        std::fflush(stderr);
+        require(waited<1500.,"Long GPU wait during paced capture");
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    }
     if (trace) {
         auto* ticks=static_cast<const uint64_t*>(api.MapBuffer(*queryReadback,0,uint64_t(queryCount)*8));
         require(ticks!=nullptr,"Could not map GPU timestamps");
@@ -1180,7 +1220,34 @@ Trace Renderer::Impl::render(const Input& input) {
         const float values[]={input.retry,input.muted?1.f:0.f,0.f,0.f};
         fill(*hudFeedback->buffer,values,sizeof(values));
     }
+    CapturePacing pacing(options.captureDuty);
     for (int sample=0;sample<options.samples;++sample) {
+        if (options.captureDuty && sample%4==0) {
+            trace.vramAvailable=false;
+            captureBudget.sample(trace);
+            require(trace.vramAvailable && trace.budgetBytes,
+                    "Paced capture needs a current adapter memory budget");
+            const auto room=options.shareGpu?adapterMemory.available():UINT64_MAX;
+            if (trace.budgetBytes<trace.vramBytes+(512ull<<20) || room<(1024ull<<20)) {
+                std::fprintf(stderr,"Memory pressure at sample %d, process %llu/%llu MiB",
+                             sample,static_cast<unsigned long long>(trace.vramBytes>>20),
+                             static_cast<unsigned long long>(trace.budgetBytes>>20));
+                if (options.shareGpu) std::fprintf(stderr,", adapter free %llu MiB",
+                                                   static_cast<unsigned long long>(room>>20));
+                std::fprintf(stderr,"\n");
+                std::fflush(stderr);
+                require(options.shareGpu,"Local GPU memory budget too small for paced capture");
+                require(!errors.load() && api.GetFenceValue(*fence)==serial,
+                        "GPU error or incomplete fence before handoff");
+                check(api.QueueWaitIdle(queue),"GPU handoff");
+                if (options.api=="dx12") {
+                    auto* dx=static_cast<ID3D12Device*>(api.GetDeviceNativeObject(device));
+                    require(dx && SUCCEEDED(dx->GetDeviceRemovedReason()),
+                            "Device lost before handoff");
+                }
+                throw CapturePressure{};
+            }
+        }
         Input in=input;
         auto offset=jitter(unsigned(sample),unsigned(options.samples));
         double phase=(sample+.5)/options.samples-.5;
@@ -1189,7 +1256,14 @@ Trace Renderer::Impl::render(const Input& input) {
         const auto beforeUpdate=Clock::now();
         updateScene(options,in,offset[0],offset[1],sample);
         trace.updateMs+=std::chrono::duration<double,std::milli>(Clock::now()-beforeUpdate).count();
-        run(trace,sample);
+        try {
+            run(trace,sample);
+        } catch (...) {
+            if (options.captureDuty)
+                std::fprintf(stderr,"Stopped at sample %d, completed wait %.2f ms\n",sample,trace.waitMs);
+            throw;
+        }
+        pacing.checkpoint(sample+1,options.samples,trace.gpuMs);
     }
     trace.wallMs=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
     return trace;

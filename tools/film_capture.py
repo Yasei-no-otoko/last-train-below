@@ -132,8 +132,14 @@ def schedule(samples, spec):
 
 class Capture:
     def __init__(self, ffmpeg, folder, renderer, api, samples, threads, spec=Spec(),
-                 *, replan=False):
+                 *, replan=False, capture_duty=0, share_gpu=False):
         self.ffmpeg, self.folder, self.renderer = ffmpeg, folder, renderer
+        require(type(capture_duty) is int and 0 <= capture_duty < 100,
+                "use a whole GPU duty percentage between 1 and 99, or 0 to disable pacing")
+        # Only the interval between GPU jobs changes. It is safe to resume
+        # with a different duty using the same binary and sample schedule.
+        self.capture_duty = capture_duty
+        self.share_gpu = share_gpu
         # Unspecified settings have capture defaults. Transferred encodes can
         # instead discover a single consistent API and plan from the records.
         self.expect_api, self.expect_samples = api is not None, samples is not None
@@ -143,6 +149,9 @@ class Capture:
         api = api or "dx12"
         samples = 8 if samples is None else samples
         validate_samples(samples, spec)
+        if share_gpu:
+            require(capture_duty and min(schedule(samples, spec)) > 1,
+                    "--share-gpu requires --capture-duty and two or more samples per frame")
         if isinstance(samples, list):
             samples = tuple(samples)
         self.api, self.samples, self.threads, self.spec = api, samples, threads, spec
@@ -167,9 +176,12 @@ class Capture:
                 files["shaders/" + f.relative_to(shaders).as_posix()] = sha256(f)
         require(any(k.startswith("shaders/") for k in files), "no compiled shaders")
         samples = list(self.samples) if isinstance(self.samples, tuple) else self.samples
-        return dict(schema=2, files=files, api=self.api, samples=samples,
-                    width=self.spec.width, height=self.spec.height, fps=FPS,
-                    frames=self.spec.frames, chunk=self.spec.chunk, format="gbrp12le-PQ2020")
+        result = dict(schema=2, files=files, api=self.api, samples=samples,
+                      width=self.spec.width, height=self.spec.height, fps=FPS,
+                      frames=self.spec.frames, chunk=self.spec.chunk, format="gbrp12le-PQ2020")
+        if self.share_gpu:
+            result["filmTargets"] = "shared-v1"
+        return result
 
     def renderer_cmd(self, start, count):
         s = self.spec
@@ -180,7 +192,9 @@ class Capture:
             samples = samples[index]
         return [self.renderer, "--api", self.api, "--width", str(s.width),
                 "--height", str(s.height), "--film", "--start", str(start),
-                "--frames", str(count), "--samples", str(samples), "--capture", "-"]
+                "--frames", str(count), "--samples", str(samples), "--capture", "-",
+                *(["--capture-duty", str(self.capture_duty)] if self.capture_duty else []),
+                *(["--share-gpu"] if self.share_gpu else [])]
 
     def ffv1_cmd(self, path):
         s = self.spec
@@ -259,6 +273,16 @@ class Capture:
             require(self.pixel_hash(path) == data["pixelsSha256"], f"pixel mismatch at {start}")
         return data
 
+    def renderer_log(self, start):
+        if not self.capture_duty:
+            return tempfile.TemporaryFile()
+        folder = self.folder / "diagnostics"
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"{start:06d}.{uuid4().hex}.log"
+        stream = path.open("x+b")
+        print(f"live log: diagnostics/{path.name}", flush=True)
+        return stream
+
     def rendered_frames(self, start, count, identity, target):
         """Yield complete fixed-time exposures. No history feeds an offline frame."""
         i, end, restarts = start, start + count, 0
@@ -268,7 +292,7 @@ class Capture:
             # A driver can print more than a pipe's capacity before the first
             # image. Capture diagnostics separately so stdout stays binary.
             retry = False
-            with tempfile.TemporaryFile() as log:
+            with self.renderer_log(i) as log:
                 try:
                     with pipe(cmd, stdout=subprocess.PIPE, stderr=log) as renderer:
                         while i < end:
@@ -278,7 +302,7 @@ class Capture:
                                 status = renderer.wait(timeout=10)
                                 log.seek(max(0, log.seek(0, os.SEEK_END) - 8192))
                                 tail = log.read().rstrip()
-                                if (status != 1 or restarts >= 2 or
+                                if (self.capture_duty or status != 1 or restarts >= 2 or
                                         tail.splitlines()[-1:] != [timeout] or
                                         any(s in tail.lower() for s in
                                             (b"device lost", b"device_lost", b"device_removed",
@@ -300,7 +324,8 @@ class Capture:
                     if not retry or error.returncode != 1:
                         raise
                 finally:
-                    log.seek(max(0, log.seek(0, os.SEEK_END) - 8192))
+                    limit = (256 << 10) if self.capture_duty else 8192
+                    log.seek(max(0, log.seek(0, os.SEEK_END) - limit))
                     diagnostic = log.read().decode("utf-8", errors="replace").rstrip()
                     if diagnostic:
                         print(diagnostic, flush=True)

@@ -14,7 +14,7 @@ import numba
 import numpy as np
 
 from film_audit import DISPLAY, audit, require, sha256
-from film_capture import Capture, FPS, ROOT, digest, load_record, pipe, read_into, save, schedule
+from film_capture import Capture, FPS, ROOT, Spec, digest, load_record, pipe, read_into, save, schedule
 from film_color import trim_sdr
 
 HDR = ["-color_primaries", "bt2020", "-color_trc", "smpte2084",
@@ -214,10 +214,16 @@ def main():
     p.add_argument("--ffmpeg", help="FFmpeg executable, defaults to FFMPEG_BINARY or PATH")
     p.add_argument("--renderer", type=Path, default=ROOT / "build/native/LastTrainBelow.exe")
     p.add_argument("--api", choices=["dx12", "vulkan"], help="capture API, default dx12")
+    p.add_argument("--chunk-seconds", type=int, choices=(1, 2, 4), default=4,
+                   help="length of each lossless checkpoint in seconds")
+    p.add_argument("--capture-duty", type=int, default=0,
+                   help="target GPU time percentage for offline capture, 0 for unrestricted")
+    p.add_argument("--share-gpu", action="store_true",
+                   help="with --capture-duty and multiple samples, wait for adapter memory")
     sampling = p.add_mutually_exclusive_group()
     sampling.add_argument("--samples", type=int, help="samples averaged by renderer, default 8")
     sampling.add_argument("--section-samples", type=lambda s: tuple(map(int, s.split(","))),
-                          help="18 comma-separated sample counts, one per four-second section")
+                          help="comma-separated sample counts, one per checkpoint")
     p.add_argument("--replan-unfinished", action="store_true",
                    help="accept earlier plans only where every completed section matches its requested count")
     p.add_argument("--sections", type=int, nargs="+", help="zero-based checkpoint indices")
@@ -243,7 +249,9 @@ def main():
     audio = args.audio or folder.parent / "audio/film.wav"
     cut_audio = args.cut_audio or audio.with_name("cut.wav")
     job = Capture(ffmpeg, folder, args.renderer.resolve(), args.api,
-                  args.section_samples or args.samples, args.threads, replan=args.replan_unfinished)
+                  args.section_samples or args.samples, args.threads,
+                  spec=Spec(chunk=args.chunk_seconds*FPS), replan=args.replan_unfinished,
+                  capture_duty=args.capture_duty, share_gpu=args.share_gpu)
     if args.command == "doctor":
         return doctor(ffmpeg, folder, job.renderer, args.threads)
     if args.command in ("checkpoints", "all"):

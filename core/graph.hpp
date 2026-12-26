@@ -25,8 +25,20 @@ inline void setup(Graph& g) {
     g.texture("bent",F::RG8Snorm,256,256,1,"ao-bent.bin");
     g.texture("shadow",F::D32F,ss,ss);
     g.texture("depth",F::D32F,w,h);
-    for(const char* name:{"direct","normal","indirect","motion","aoRaw","ao","water","scene"})
+    // A shutter sample has no temporal consumer of motion. Once filtered,
+    // raw AO is dead too. Water stays live until the last glare composite.
+    // The filtered AO must survive every OIT replay before finishCS writes
+    // scene. Film accumulation keeps its own full-precision totals.
+    const bool reuse=g.reuseFilmImages;
+    const char* motion=reuse?"$resolved":"motion";
+    const char* raw=reuse?"$resolved":"aoRaw";
+    const char* water=reuse?"$resolved":"water";
+    const char* ao=reuse?"scene":"ao";
+    for(const char* name:{"direct","normal","indirect"})
         g.texture(name,F::RGBA16F,w,h);
+    if(!reuse)for(const char* name:{"motion","aoRaw","ao","water"})
+        g.texture(name,F::RGBA16F,w,h);
+    g.texture("scene",F::RGBA16F,w,h);
     g.texture("packed",F::R32U,w,h,6);
     g.texture("caustics",F::RGBA16F,cw,cw);
     g.texture("probes",F::RGBA16F,256,32);
@@ -55,13 +67,13 @@ inline void setup(Graph& g) {
     for(int i=0;i<6;++i)if(sections[i].indexCount){
         D flags=D::DepthTest|D::DepthWrite;
         if(i==0)flags=flags|D::ClearColor|D::ClearDepth;
-        g.indexed("worldVS","worldPS",bindGeometry(i),{"direct","normal","indirect","motion"},"depth",i,flags);
+        g.indexed("worldVS","worldPS",bindGeometry(i),{"direct","normal","indirect",motion},"depth",i,flags);
     }
     g.compute("aoPack",{cb("frame"),read("normal"),write("packed")},dx,dy);
     for(int i=1;i<6;++i)
         g.compute("aoMip",{read("packed",0,0,i-1),write("packed",1,0,i)},((w>>i)+7)/8,((h>>i)+7)/8);
-    g.compute("aoMain",{cb("frame"),read("normal"),read("packed"),read("occluder"),read("bent"),write("aoRaw")},(w+15)/16,(h+15)/16);
-    g.compute("aoFilter",{read("normal"),read("aoRaw"),write("ao")},dx,dy);
+    g.compute("aoMain",{cb("frame"),read("normal"),read("packed"),read("occluder"),read("bent"),write(raw)},(w+15)/16,(h+15)/16);
+    g.compute("aoFilter",{read("normal"),read(raw),write(ao)},dx,dy);
     g.compute("fogCS",{cb("frame"),read("caustics"),read("shadow"),write("fog"),read("school")},(fx+7)/8,(fy+7)/8);
 
     g.beginOit();
@@ -71,12 +83,12 @@ inline void setup(Graph& g) {
                           write("oitScratch",4,1),write("oitStats",5,1)});
         g.indexed("layerVS","OitInsertPS",b,{},"depth",i,D::DepthTest);
     }
-    g.compute("waterCS",{cb("frame"),read("direct"),read("normal"),read("indirect"),read("ao"),read("fog"),write("water"),
+    g.compute("waterCS",{cb("frame"),read("direct"),read("normal"),read("indirect"),read(ao),read("fog"),write(water),
         cb("oitParams",0,1),write("oitCounts",1,1),write("oitOffsets",2,1),write("oitLayers",3,1),
         write("oitScratch",4,1),write("oitStats",5,1)},dx,dy);
     g.endOit();
 
-    std::string source="water";
+    std::string source=water;
     if(!g.offline) {
         for(const char* name:{"resolved","history","idHistory","idNow"})g.texture(name,F::RGBA16F,w,h);
         g.compute("temporalCS",{cb("frame"),read("water"),read("normal"),read("motion"),read("history"),
