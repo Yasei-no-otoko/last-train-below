@@ -8,6 +8,11 @@ from fractions import Fraction
 
 import av
 
+# The 2160p60 master uses Main 10, Level 5.1 High tier. The VBV target
+# leaves headroom below both High-tier limits in x265's level table.
+MASTER_RATE = 136_000_000
+MASTER_BUFFER = 48_000_000
+
 # Virtual mastering target, D65 BT.2020, 1000 to 0.0001 cd/m².
 DISPLAY = "G(8500,39850)B(6550,2300)R(35400,14600)WP(15635,16450)L(10000000,1)"
 DISPLAY_SEI = {
@@ -60,7 +65,40 @@ def read_nclx(path, sample_type):
         return prim, trc, matrix, flags >> 7
 
 
-def read_headers(ffmpeg, path, hdr, levels):
+def high_tier(value):
+    require((value("general_profile_idc"), value("general_tier_flag"), value("general_level_idc"))
+            == (2, 1, 153), "expected HEVC Main 10, High tier, Level 5.1")
+    require(value("vui_hrd_parameters_present_flag") == value("nal_hrd_parameters_present_flag") == 1,
+            "missing HEVC NAL HRD parameters")
+    rate = (value("bit_rate_value_minus1[0]") + 1) << (6 + value("bit_rate_scale"))
+    buffer = (value("cpb_size_value_minus1[0]") + 1) << (4 + value("cpb_size_scale"))
+    require((rate, buffer) == (MASTER_RATE, MASTER_BUFFER), "incorrect HEVC HRD rate or buffer")
+    return dict(tier="High", level="5.1", bitRate=rate, bufferBits=buffer)
+
+
+def check_packet_budget(config, packets, time_base, fps):
+    """Check a constant-rate bucket against MP4 sample bytes in decode order."""
+    require(config and len(config) >= 23 and config[0] == 1 and
+            (config[1] & 63, config[12]) == (34, 153), "unexpected hvcC profile, tier or level")
+    require(packets and packets[0][0] is not None, "missing first DTS")
+    start = packets[0][0]
+    sizes = [8 * size for _, size in packets]
+    # Express demand in bits times frames/second. Each step relieves one
+    # frame interval of demand before the next access unit arrives.
+    demand = peak = second = peak_second = 0
+    for i, (timestamp, _) in enumerate(packets):
+        require(timestamp is not None and (timestamp - start) * time_base * fps == i,
+                "irregular video decode timestamps")
+        demand = max(0, demand - MASTER_RATE) + sizes[i] * fps
+        peak = max(peak, demand)
+        second += sizes[i] - (sizes[i - fps] if i >= fps else 0)
+        peak_second = max(peak_second, second)
+    require(peak <= MASTER_BUFFER * fps, "sample burst exceeds the film buffer budget")
+    return dict(peakDemandBits=(peak + fps - 1) // fps, peakSecondBits=peak_second,
+                largestSampleBits=max(sizes), videoBits=sum(sizes))
+
+
+def read_headers(ffmpeg, path, hdr, levels, *, rate_info=None):
     # Inspect the extradata and first packet directly. Stream-level colour
     # attributes alone may be inherited from the container or the decoder.
     cmd = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "info", "-i", path,
@@ -87,6 +125,8 @@ def read_headers(ffmpeg, path, hdr, levels):
         require(value(f"bit_depth_{plane}_minus8") == (2 if hdr else 0), "wrong SPS bit depth")
     sei = {}
     if hdr:
+        if rate_info is not None:
+            rate_info.update(high_tier(value))
         for k, v in DISPLAY_SEI.items():
             require(value(k) == v, f"incorrect mastering display {k}")
         for field in ("top", "bottom"):
@@ -104,7 +144,8 @@ def audit(ffmpeg, path, width, height, frames, fps, hdr, levels=None, threads=8)
     expected = (9, 16, 9, 0) if hdr else (1, 1, 1, 0)
     nclx = read_nclx(path, sample_type)
     require(nclx == expected, f"MP4 colr/nclx {nclx} vs expected {expected}")
-    vui, sei = read_headers(ffmpeg, path, hdr, levels)
+    rate_info = {} if hdr and (width, height, fps) == (3840, 2160, 60) else None
+    vui, sei = read_headers(ffmpeg, path, hdr, levels, rate_info=rate_info)
     require(vui == expected, f"SPS/VUI {vui} vs expected {expected}")
     duration = Fraction(frames, fps)
     with av.open(str(path)) as c:
@@ -120,19 +161,22 @@ def audit(ffmpeg, path, width, height, frames, fps, hdr, levels=None, threads=8)
         for s in (v, a):
             require(s.start_time == 0 and s.duration * s.time_base == duration,
                     f"unexpected {s.type} start or duration {s.start_time}, {s.duration * s.time_base}")
-        video_pts = []
+        video_pts, samples = [], []
         audio_end = 0
         for packet in c.demux():
             if packet.pts is None:
                 continue
             if packet.stream.index == v.index:
                 video_pts.append(packet.pts)
+                samples.append((packet.dts, packet.size))
             elif packet.pts >= 0:  # AAC encoder delay has a negative timestamp.
                 require(audio_end == packet.pts, f"audio discontinuity at {packet.pts}")
                 audio_end += packet.duration
         require(len(video_pts) == frames and all(pts * v.time_base * fps == i
                 for i, pts in enumerate(sorted(video_pts))), "missing or duplicate presentation time")
         require(audio_end * a.time_base == duration, "audio packet duration mismatch")
+        if rate_info is not None:
+            rate_info.update(check_packet_budget(v.codec_context.extradata, samples, v.time_base, fps))
         profile = v.profile
 
     # Strict software decode includes both tracks and checks actual frame count.
@@ -146,4 +190,4 @@ def audit(ffmpeg, path, width, height, frames, fps, hdr, levels=None, threads=8)
                 video=sample_type.decode(), profile=profile, width=width, height=height,
                 fps=fps, frames=frames, audioSamples=int(duration * 48000),
                 nclx=nclx, vui=vui, sei=sei, masteringDisplay=DISPLAY if hdr else None,
-                fullDecode=True)
+                fullDecode=True, **({"hevcRate": rate_info} if rate_info is not None else {}))

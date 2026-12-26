@@ -1,12 +1,15 @@
 # Last Train Below on film
 
 The film follows the same scene as the player. It runs for 72 seconds at 60 fps.
-The X edit keeps the through-service sign, the first attempt at the doors, the
-reunion, the departure and the last wink. Its mix follows the cuts.
+The full-length SDR version keeps all 4,320 frames and the same score for X.
+A separate 24-second trailer keeps the through-service sign, the first
+attempt at the doors, the reunion, the departure and the last wink. Its
+mix follows the cuts.
 
 | Deliverable | Picture | Audio |
 | --- | --- | --- |
 | Last-Train-Below-2160p60-HDR.mp4 | 3,840 × 2,160, 4,320 frames, HEVC Main 10, BT.2020 PQ | 48 kHz stereo AAC, 320 kb/s |
+| Last-Train-Below-1080p60-X.mp4 | 1,920 × 1,080, 4,320 frames, H.264 High, BT.709 SDR | 48 kHz stereo AAC, 320 kb/s |
 | Last-Train-Below-1080p30-X.mp4 | 1,920 × 1,080, 720 frames, H.264 High, BT.709 SDR | 48 kHz stereo AAC, 192 kb/s |
 | film.mp4 | 1,280 × 720, 2,160 frames, H.264 High, BT.709 SDR | 48 kHz stereo AAC, 192 kb/s |
 
@@ -27,7 +30,7 @@ python -B tests/film_test.py -v
 ~~~
 
 The test generates a 320 × 180 moving colour chart, destroys and rebuilds one
-temporary checkpoint, verifies all three compressed outputs, and tests a mismatched
+temporary checkpoint, verifies all four compressed outputs, and tests a mismatched
 MP4 colour tag. It never starts the renderer. To put the temporary test data on
 a specific drive, set FILM_TEST_DIR to an existing directory there.
 
@@ -219,6 +222,7 @@ Use --audio and --cut-audio for other filenames.
 
 ~~~powershell
 python -B tools/film.py master --output $filmDir
+python -B tools/film.py social --output $filmDir
 python -B tools/film.py cut --output $filmDir
 python -B tools/film.py fallback --output $filmDir
 python -B tools/film.py verify --output $filmDir --target all --deep
@@ -229,9 +233,12 @@ For a single unattended pass with both soundtracks ready, run
 python -B tools/film.py all @opts
 ~~~
 
-The three encodes can also run from a transferred set of checkpoints and JSON
+The four encodes can also run from a transferred set of checkpoints and JSON
 records. No native build is needed at that stage. The default is x265 slow CRF 13
-for the film and x264 slow CRF 14 with a 20 Mb/s VBV cap for the short. Adjust
+for the master. The social command uses x264 slow CRF 13 with a 24 Mb/s
+VBV cap and one keyframe at least every two seconds. Each SDR frame comes
+directly from the 12-bit checkpoints. The 24-second trailer uses x264 slow
+CRF 14 with a 20 Mb/s VBV cap. Adjust
 --threads to control CPU usage. The fallback runs the complete 72-second
 timeline through the same SDR trim. It uses x264 slow CRF 15, a 2.35 Mb/s
 VBV cap and spline36 downsampling to 720p. Each output passes the audit
@@ -280,13 +287,29 @@ dithering. The SDR trim decodes PQ, integrates each 2 × 2 footprint in linear
 light, returns to BT.709, and uses k = 0.4, p = 1 with an ideal BT.1886 display
 curve. The final SDR stream is limited-range 8-bit 4:2:0.
 
+At 2160p60 the master targets Main 10, Level 5.1, High tier. A quality-only
+encode can signal Main tier even when its data rate exceeds that tier's
+budget. The [x265 level controls](https://x265.readthedocs.io/en/master/cli.html#cmdoption-level-idc)
+and [level table](https://github.com/videolan/x265/blob/master/source/encoder/level.cpp)
+guide the rate and buffer settings. The encoder signals a 136 Mb/s fill
+rate and a 48 Mbit buffer. Its rate control can vary the quantizer on busy
+frames. Two runs can give different compressed bytes.
+
+The audit checks the decoder configuration in the MP4 against the bitstream
+profile, tier and level, then reads the rate and buffer size from the HEVC
+HRD parameters. In decode order, it subtracts one frame interval of service
+from the outstanding bits, clamps at zero and adds the next sample. The
+largest demand must fit the buffer. A sliding 60-frame sum is also reported.
+This checks the film's packet budget. A full standards conformance test or
+a test on a specific hardware decoder would be separate.
+
 Verification reads the MP4 sample entry and the codec headers independently.
 It expects 9/16/9 in both the HDR colr/nclx and HEVC SPS/VUI, and 1/1/1 in
 both for SDR. It checks the mastering target and content levels, all packet
 timestamps, exact video and audio durations, and a full software decode of both
 tracks. The adjacent export JSON includes file hashes and technical results.
-Use verify --target master, cut or fallback to examine a single file.
-The default "both" checks the main film and the X cut. Use "all" for all three.
+Use verify --target master, social, cut or fallback to examine a single file.
+The default "both" checks the main film and trailer. Use "all" for all four.
 Keep `levels.json` and the adjacent export JSON with each video. Each new
 checkpoint records its own `sampleCount`. Earlier records supply that count
 from the scalar or matching entry in `source.samples`. The aggregate and
@@ -308,7 +331,7 @@ On a calibrated HDR-capable display, enable HDR and review the 2160p file in a
 player that outputs PQ or properly mapped scRGB. Check the sign at 11 seconds,
 the opening at 32 seconds and the tail at 66 seconds. Watch for clipped lettering,
 dark-water banding, halos, flicker and discontinuities at checkpoint boundaries.
-Repeat the review with the SDR short on an SDR display.
+Repeat the review with the full-length SDR film and trailer on an SDR display.
 
 After upload and processing, look for the HDR label in the YouTube quality menu
 and confirm the 2160p60 rendition on a compatible device. [YouTube's HDR guidance](https://support.google.com/youtube/answer/7126552?hl=en)

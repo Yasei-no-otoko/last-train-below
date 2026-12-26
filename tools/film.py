@@ -13,7 +13,7 @@ import av
 import numba
 import numpy as np
 
-from film_audit import DISPLAY, audit, require, sha256
+from film_audit import DISPLAY, MASTER_BUFFER, MASTER_RATE, audit, require, sha256
 from film_capture import Capture, FPS, ROOT, Spec, digest, load_record, pipe, read_into, save, schedule
 from film_color import trim_sdr
 
@@ -22,6 +22,7 @@ HDR = ["-color_primaries", "bt2020", "-color_trc", "smpte2084",
 SDR = ["-color_primaries", "bt709", "-color_trc", "bt709",
        "-colorspace", "bt709", "-color_range", "tv", "-chroma_sample_location", "left"]
 MASTER = "Last-Train-Below-2160p60-HDR.mp4"
+SOCIAL = "Last-Train-Below-1080p60-X.mp4"
 CUT = "Last-Train-Below-1080p30-X.mp4"
 FALLBACK = "film.mp4"
 
@@ -94,6 +95,9 @@ def encode_hdr(job, audio, path, levels, preset, crf):
             "colormatrix=bt2020nc:range=limited:chromaloc=2:hdr10=1:hdr10-opt=1:"
             "keyint=120:min-keyint=12:open-gop=0:aq-mode=3:"
             f"master-display={DISPLAY}:max-cll={levels['MaxCLL']},{levels['MaxFALL']}")
+    if (s.width, s.height, FPS) == (3840, 2160, 60):
+        x265 += (f":level-idc=5.1:high-tier=1:vbv-maxrate={MASTER_RATE // 1000}:"
+                 f"vbv-bufsize={MASTER_BUFFER // 1000}:hrd=1")
     encode = [*job.command, "-stats", "-stats_period", "15", "-f", "rawvideo",
               "-video_size", f"{s.width}x{s.height}", "-pixel_format", "yuv420p10le",
               "-framerate", str(FPS), *HDR, "-i", "pipe:0", *audio_mux(audio, FPS),
@@ -104,57 +108,70 @@ def encode_hdr(job, audio, path, levels, preset, crf):
         subprocess.run(encode, stdin=reader.stdout, check=True)
 
 
-def cut_spans(s):
+def cut_spans(s, step=2):
+    require(step in (1, 2), "choose full rate or half rate")
     for a, b in s.cuts:
-        require(0 <= a < b <= s.frames and (b - a) % 2 == 0, "invalid edit duration")
+        require(0 <= a < b <= s.frames and (b - a) % step == 0, "invalid edit duration")
         for start, count in s.sections():
             first = max(a, start)
-            first += (first - a) % 2
+            first += (first - a) % step
             stop = min(b, start + count)
             if first < stop:
                 yield start, first - start, stop - start
 
 
-def encode_cut(job, audio, path, preset, s, size=None):
+def encode_cut(job, audio, path, preset, s, size=None, *, social=False):
     width, height = s.width // 2, s.height // 2
-    crf, rate, buf = ("15", "2350k", "4M") if size else ("14", "20M", "20M")
+    step = 1 if social else 2
+    fps = FPS // step
+    if social:
+        require(size is None, "the full-rate SDR film uses half resolution")
+        crf, rate, buf, level = "13", "24M", "24M", "4.2"
+    elif size:
+        crf, rate, buf, level = "15", "2350k", "4M", "4.1"
+    else:
+        crf, rate, buf, level = "14", "20M", "20M", "4.1"
     encode = [*job.command, "-filter_threads", str(job.threads), "-stats", "-stats_period", "15",
               "-f", "rawvideo", "-video_size", f"{width}x{height}", "-pixel_format", "gbrp16le",
-              "-framerate", "30", "-color_primaries", "bt709", "-color_trc", "bt709",
-              "-colorspace", "rgb", "-color_range", "pc", "-i", "pipe:0", *audio_mux(audio, 30),
+              "-framerate", str(fps), "-color_primaries", "bt709", "-color_trc", "bt709",
+              "-colorspace", "rgb", "-color_range", "pc", "-i", "pipe:0", *audio_mux(audio, fps),
               "-vf", convert_filter(False, size), "-c:v", "libx264", "-profile:v", "high",
-              "-tag:v", "avc1", "-level:v", "4.1", "-threads:v", str(job.threads),
+              "-tag:v", "avc1", "-level:v", level, "-threads:v", str(job.threads),
               "-preset", preset, "-crf", crf, "-maxrate", rate, "-bufsize", buf,
               "-pix_fmt", "yuv420p", *SDR, "-x264-params",
-              "colorprim=bt709:transfer=bt709:colormatrix=bt709:keyint=60:min-keyint=12:ref=4",
+              f"colorprim=bt709:transfer=bt709:colormatrix=bt709:keyint={fps*2}:min-keyint=12:ref=4",
               path]
     src = np.empty((3, s.height, s.width), dtype="<u2")
     dst = np.empty((3, height, width), dtype="<u2")
     with pipe(encode, stdin=subprocess.PIPE) as writer:
-        for start, first, stop in cut_spans(s):
-            select = f"select='between(n,{first},{stop-1})*not(mod(n-{first},2))'"
+        for start, first, stop in cut_spans(s, step):
+            select = f"select='between(n,{first},{stop-1})*not(mod(n-{first},{step}))'"
             decode = [*job.command, "-threads", str(job.threads), "-i", job.path(start),
                       "-map", "0:v:0", "-vf", select, "-pix_fmt", "gbrp12le",
                       "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"]
             with pipe(decode, stdout=subprocess.PIPE) as reader:
-                for i in range(first, stop, 2):
+                for i in range(first, stop, step):
                     read_into(reader.stdout, src, start + i)
                     trim_sdr(src, dst)
                     writer.stdin.write(memoryview(dst).cast("B"))
                 require(not reader.stdout.read(1), "cut selected too many frames")
 
 
-def finish(job, hdr, audio=None, records=None, preset="slow", crf=13, *, fallback=False):
+def finish(job, hdr, audio=None, records=None, preset="slow", crf=13, *, fallback=False, social=False):
     """Commit a new export only after layout, decode, timing and metadata pass."""
     s = job.spec
-    require(not (hdr and fallback), "the browser preview uses SDR")
-    if fallback:
+    require(sum((hdr, fallback, social)) <= 1, "choose a single export")
+    if fallback or social:
         s = replace(s, cuts=((0, s.frames),))
     size = (s.width // 3 & ~1, s.height // 3 & ~1) if fallback else None
-    target = job.folder / (FALLBACK if fallback else MASTER if hdr else CUT)
+    target = job.folder / (SOCIAL if social else FALLBACK if fallback else MASTER if hdr else CUT)
     levels = records["levels"] if records and hdr else None
-    args = ((s.width, s.height, s.frames, FPS) if hdr else
-            (*(size or (s.width // 2, s.height // 2)), s.cut_frames, FPS // 2))
+    if hdr:
+        args = s.width, s.height, s.frames, FPS
+    elif social:
+        args = s.width // 2, s.height // 2, s.frames, FPS
+    else:
+        args = (*(size or (s.width // 2, s.height // 2)), s.cut_frames, FPS // 2)
     current = target
     if audio is not None:
         job.validate_manifest(records)
@@ -165,10 +182,12 @@ def finish(job, hdr, audio=None, records=None, preset="slow", crf=13, *, fallbac
             require(levels["MaxCLL"] > 203, "no HDR highlights above diffuse white")
             encode_hdr(job, audio, current, levels, preset, crf)
         else:
-            encode_cut(job, audio, current, preset, s, size)
+            encode_cut(job, audio, current, preset, s, size, social=social)
     report = audit(job.ffmpeg, current, *args, hdr, levels, job.threads)
     if fallback:
         require(report["bytes"] < 25 * 1024**2, "browser preview too large")
+    if social:
+        require(report["bytes"] < 512 * 1024**2, "social video too large")
     report["file"] = target.name
     receipt = target.with_suffix(".json")
     ranges = [[0, s.frames]] if hdr else s.cuts
@@ -176,7 +195,7 @@ def finish(job, hdr, audio=None, records=None, preset="slow", crf=13, *, fallbac
     if audio is not None:
         require(sha256(audio) == audio_hash, "soundtrack changed during encoding")
         report.update(audioSha256=audio_hash, checkpointHashes=records["hashes"],
-                      preset=preset, crf=crf if hdr else 15 if fallback else 14,
+                      preset=preset, crf=crf if hdr else 13 if social else 15 if fallback else 14,
                       sourceRanges=ranges, **{k: records[k] for k in provenance})
         os.replace(current, target)
         save(receipt, {**report, "recordSha256": digest(report)})
@@ -208,7 +227,7 @@ def finish(job, hdr, audio=None, records=None, preset="slow", crf=13, *, fallbac
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("command", choices=["doctor", "checkpoints", "master", "cut", "fallback",
+    p.add_argument("command", choices=["doctor", "checkpoints", "master", "social", "cut", "fallback",
                                        "verify", "all"])
     p.add_argument("--output", type=Path, required=True, help="directory for local film outputs")
     p.add_argument("--ffmpeg", help="FFmpeg executable, defaults to FFMPEG_BINARY or PATH")
@@ -232,7 +251,7 @@ def main():
     p.add_argument("--preset", choices=["slow", "slower", "medium", "fast", "veryfast"], default="slow")
     p.add_argument("--crf", type=int, default=13, help="x265 constant rate factor")
     p.add_argument("--threads", type=int, default=min(32, numba.config.NUMBA_NUM_THREADS))
-    p.add_argument("--target", choices=["master", "cut", "both", "fallback", "all"], default="both",
+    p.add_argument("--target", choices=["master", "social", "cut", "both", "fallback", "all"], default="both",
                    help="which files to verify")
     p.add_argument("--deep", action="store_true", help="decode and hash all checkpoint pixels again")
     args = p.parse_args()
@@ -263,6 +282,8 @@ def main():
         for hdr, name in ((True, "master"), (False, "cut")):
             if args.target in ("all", "both", name):
                 finish(job, hdr, records=records)
+        if args.target in ("all", "social"):
+            finish(job, False, records=records, social=True)
         if args.target in ("all", "fallback"):
             finish(job, False, records=records, fallback=True)
         return
@@ -271,6 +292,8 @@ def main():
     records = job.collect(args.deep and args.command != "all")
     if args.command in ("all", "master"):
         finish(job, True, audio, records, args.preset, args.crf)
+    if args.command in ("all", "social"):
+        finish(job, False, audio, records, args.preset, social=True)
     if args.command in ("all", "cut"):
         finish(job, False, cut_audio, records, args.preset)
     if args.command in ("all", "fallback"):

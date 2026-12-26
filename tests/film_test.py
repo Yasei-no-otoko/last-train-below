@@ -1,6 +1,7 @@
 """Small CPU-only end-to-end tests. No game executable or GPU is used."""
 
 import io
+from fractions import Fraction
 import json
 import math
 import os
@@ -18,7 +19,7 @@ import numba
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 import film
-from film_audit import audit, read_headers, read_nclx
+from film_audit import audit, check_packet_budget, high_tier, read_headers, read_nclx
 from film_capture import Capture, Spec, commit, digest, light_levels, load_record, read_into, save
 from film_color import HALF, grade, trim_sdr, PQ_NITS
 from film_denoise import KERNELS, reconstruct
@@ -67,6 +68,32 @@ def soundtrack(path, samples):
 
 
 class FilmTests(unittest.TestCase):
+    def test_high_tier(self):
+        fields = dict(general_profile_idc=2, general_tier_flag=1, general_level_idc=153,
+                      vui_hrd_parameters_present_flag=1, nal_hrd_parameters_present_flag=1,
+                      bit_rate_scale=3, cpb_size_scale=6)
+        fields["bit_rate_value_minus1[0]"] = 265624
+        fields["cpb_size_value_minus1[0]"] = 46874
+        self.assertEqual(high_tier(fields.__getitem__)["bitRate"], 136_000_000)
+        for name in ("general_tier_flag", "general_level_idc", "nal_hrd_parameters_present_flag",
+                     "bit_rate_scale", "cpb_size_value_minus1[0]"):
+            with self.assertRaises(ValueError):
+                high_tier({**fields, name: 0}.__getitem__)
+        cfg = bytearray(23)
+        cfg[0], cfg[1], cfg[12] = 1, 34, 153
+        time_base = Fraction(1, 60)
+        good = [(i - 2, 250000) for i in range(90)]
+        bits = check_packet_budget(cfg, good, time_base, 60)
+        self.assertEqual(bits["peakSecondBits"], 120_000_000)
+        self.assertEqual(bits["peakDemandBits"], 2_000_000)
+        with self.assertRaisesRegex(ValueError, "buffer budget"):
+            check_packet_budget(cfg, [(i, 500000) for i in range(50)], time_base, 60)
+        with self.assertRaisesRegex(ValueError, "timestamps"):
+            check_packet_budget(cfg, good[:3] + good[4:], time_base, 60)
+        cfg[1] = 2
+        with self.assertRaisesRegex(ValueError, "hvcC"):
+            check_packet_budget(cfg, good, time_base, 60)
+
     def test_renderer_timeout_resume(self):
         fence = "Last Train Below: GPU did not reach the completion fence"
 
@@ -254,11 +281,11 @@ class FilmTests(unittest.TestCase):
 
             with self.assertRaises(SystemExit):
                 run("verify", "--replan-unfinished", use_plan=False)
-            for action in ("master", "cut", "fallback"):
+            for action in ("master", "social", "cut", "fallback"):
                 with self.assertRaises(RuntimeError):
                     run(action, use_plan=False)
                 run(action)
-            for name in (film.MASTER, film.CUT, film.FALLBACK):
+            for name in (film.MASTER, film.SOCIAL, film.CUT, film.FALLBACK):
                 report = load_record((root / name).with_suffix(".json"))
                 for key in ("sectionSamples", "source", "recordHashes", "sourceHashes"):
                     self.assertEqual(report[key], records[key])
@@ -454,6 +481,14 @@ class FilmTests(unittest.TestCase):
             hdr = film.finish(job, True, wav, records, "veryfast")
             sdr = film.finish(job, False, teaser, records, "veryfast")
             web = film.finish(job, False, wav, records, "veryfast", fallback=True)
+            full = film.finish(job, False, wav, records, "veryfast", social=True)
+            self.assertEqual((full["width"], full["height"], full["frames"], full["fps"]), (160, 90, 60, 60))
+            self.assertEqual(full["sourceRanges"], ((0, 60),))
+            self.assertEqual(full["audioSamples"], 48000)
+            self.assertEqual(full["nclx"], (1, 1, 1, 0))
+            self.assertEqual(full["vui"], full["nclx"])
+            self.assertEqual(full["audioSha256"], hdr["audioSha256"])
+            self.assertEqual(full["checkpointHashes"], hdr["checkpointHashes"])
             self.assertEqual((web["width"], web["height"], web["frames"]), (106, 60, 30))
             self.assertEqual(web["sourceRanges"], ((0, 60),))
             self.assertEqual(web["audioSamples"], 48000)
