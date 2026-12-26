@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#03121b">
+  <title>Rendering studies · Last Train Below</title>
+  <meta name="description" content="Compare contact shadows, transparency and caustics from Last Train Below. Move the seam across the same rendered frame.">
+  <link rel="icon" href="./mark.svg" type="image/svg+xml">
+  <link rel="preload" href="assets/fonts/BarlowCondensed-SemiBold.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="stylesheet" href="./studies.css">
+  <script type="module" src="./studies.js"></script>
+</head>
+<body>
+<header>
+  <a id="brand" href="./"><img src="mark.svg" alt="">Last Train Below</a>
+  <nav>
+    <button id="language" lang="ja">日本語</button>
+    <a id="back" href="./">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 12H3m7-7-7 7 7 7"/></svg>
+      <span>Back to platform</span>
+    </a>
+  </nav>
+</header>
+<main>
+  <div class="head">
+    <h1>Rendering studies</h1>
+    <div id="chapters" role="group" aria-label="Studies">
+      <button data-study="contact" aria-pressed="true"><b>01</b><span>Contact shadows</span></button>
+      <button data-study="transparency" aria-pressed="false"><b>02</b><span>Transparency</span></button>
+      <button data-study="caustics" aria-pressed="false"><b>03</b><span>Caustics</span></button>
+    </div>
+  </div>
+  <figure>
+    <div id="stage" aria-busy="true" data-difference="false">
+      <div class="frames" role="img">
+        <img id="after" alt="" draggable="false">
+        <img id="before" alt="" draggable="false">
+        <img id="delta" alt="" hidden draggable="false">
+      </div>
+      <div class="tags" aria-hidden="true"><span id="left"></span><span id="right"></span></div>
+      <input id="compare" type="range" min="0" max="100" value="50" aria-describedby="caption" disabled>
+      <span class="seam" aria-hidden="true">
+        <svg viewBox="0 0 36 24"><path d="M10 4 3 12l7 8M26 4l7 8-7 8"/></svg>
+      </span>
+      <div id="status" role="status">
+        <span>Loading…</span><button id="retry" hidden>Try again</button>
+      </div>
+    </div>
+    <figcaption>
+      <span id="caption" aria-live="polite"></span>
+      <div class="actions">
+        <button id="difference" aria-pressed="false" disabled>
+          <svg aria-hidden="true" viewBox="0 0 40 24"><rect x="1.5" y="1.5" width="37" height="21" rx="1"/><path d="M20 2v20"/></svg>
+          <span>Difference ×6</span>
+        </button>
+        <a id="method" target="_blank" rel="noopener">
+          <span>Method</span>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg>
+        </a>
+      </div>
+    </figcaption>
+  </figure>
+  <noscript>JavaScript is needed for the comparison. <a href="./">Return to the station</a>.</noscript>
+</main>
+</body>
+</html>

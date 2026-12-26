@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: MIT
+#include <windows.h>
+#include <winver.h>
+
+1 ICON "mark.ico"
+
+1 VERSIONINFO
+ FILEVERSION 1,0,0,0
+ PRODUCTVERSION 1,0,0,0
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+ FILEFLAGS 0
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE 0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "Yasei-no-otoko"
+            VALUE "FileDescription", "Last Train Below"
+            VALUE "FileVersion", "1.0.0"
+            VALUE "InternalName", "LastTrainBelow"
+            VALUE "OriginalFilename", "LastTrainBelow.exe"
+            VALUE "ProductName", "Last Train Below"
+            VALUE "ProductVersion", "1.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

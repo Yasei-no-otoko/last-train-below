@@ -1,0 +1,190 @@
+{
+  "blit": {
+    "parts": [
+      "blit"
+    ],
+    "entry": [
+      "blitVS",
+      "blitPS"
+    ]
+  },
+  "nativeHud": {
+    "parts": ["frame", "native-hud"],
+    "entry": ["nativeHudPS"],
+    "nativeOnly": true
+  },
+  "film": {
+    "parts": [
+      "accumulate"
+    ],
+    "entry": [
+      "filmAccumulate"
+    ]
+  },
+  "display": {
+    "parts": [
+      "frame",
+      "display"
+    ],
+    "entry": [
+      "displayCS"
+    ]
+  },
+  "aoPack": {
+    "parts": [
+      "ao-pack"
+    ],
+    "entry": [
+      "aoPack"
+    ],
+    "rename": true
+  },
+  "aoMip": {
+    "parts": [
+      "ao-mip"
+    ],
+    "entry": [
+      "aoMip"
+    ],
+    "rename": true
+  },
+  "aoMain": {
+    "parts": [
+      "ao-main"
+    ],
+    "entry": [
+      "aoMain"
+    ],
+    "rename": true
+  },
+  "aoFilter": {
+    "parts": [
+      "ao-filter"
+    ],
+    "entry": [
+      "aoFilter"
+    ],
+    "rename": true
+  },
+  "caustic": {
+    "parts": [
+      "frame",
+      "caustic"
+    ],
+    "entry": [
+      "causticCS"
+    ]
+  },
+  "probe": {
+    "parts": [
+      "frame",
+      "physical",
+      "sunlight",
+      "probe"
+    ],
+    "entry": [
+      "probeCS"
+    ]
+  },
+  "geometry": {
+    "parts": [
+      "frame",
+      "physical",
+      "geometry",
+      "fish",
+      "ocean",
+      "station",
+      "sunlight",
+      "lighting"
+    ],
+    "entry": [
+      "worldVS",
+      "worldPS",
+      "shadowVS",
+      "shadowPS",
+      "layerVS"
+    ]
+  },
+  "fog": {
+    "parts": [
+      "frame",
+      "physical",
+      "sunlight",
+      "medium",
+      "fog"
+    ],
+    "entry": [
+      "fogCS"
+    ]
+  },
+  "water": {
+    "parts": [
+      "frame",
+      "physical",
+      "medium",
+      "oit",
+      "water"
+    ],
+    "entry": [
+      "waterCS"
+    ]
+  },
+  "gather": {
+    "parts": [
+      "frame",
+      "physical",
+      "geometry",
+      "fish",
+      "ocean",
+      "station",
+      "sunlight",
+      "lighting",
+      "oit",
+      "gather"
+    ],
+    "entry": [
+      "layerPS",
+      "oitScanPixels",
+      "oitScanBlocks",
+      "oitScanGroups",
+      "oitScanAdd"
+    ],
+    "webOnly": true
+  },
+  "temporal": {
+    "parts": [
+      "frame",
+      "temporal"
+    ],
+    "entry": [
+      "temporalCS"
+    ]
+  },
+  "blur": {
+    "parts": [
+      "blur"
+    ],
+    "entry": [
+      "blurCS",
+      "glareCS"
+    ]
+  },
+  "finish": {
+    "parts": [
+      "frame",
+      "finish"
+    ],
+    "entry": [
+      "finishCS"
+    ]
+  },
+  "refract": {
+    "parts": [
+      "frame",
+      "refract"
+    ],
+    "entry": [
+      "refractCS"
+    ]
+  }
+}

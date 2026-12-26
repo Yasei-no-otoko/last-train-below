@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>Last Train Below · Monterey Bay, 23:58</title>
+  <meta name="description" content="The last train from Monterey Bay is a school of 16,384 sardines. One fish is still outside. Hold the doors in this 3D short made with GPT-6.3 Astra.">
+  <meta name="theme-color" content="#03121b">
+  <meta property="og:title" content="Last Train Below">
+  <meta property="og:description" content="One fish is still outside. Hold the doors on the last train from Monterey Bay.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://last-train-below.yasei-no-otoko.chatgpt.site/">
+  <meta property="og:image" content="https://last-train-below.yasei-no-otoko.chatgpt.site/assets/arrival.jpg">
+  <meta property="og:image:alt" content="A silver train made of fish at a station beneath a kelp forest. Two amber fish wait on either side of the doors.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="mark.svg" type="image/svg+xml">
+  <link rel="preload" as="image" href="assets/arrival.jpg" fetchpriority="high">
+  <link rel="preload" href="assets/fonts/BarlowCondensed-SemiBold.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./main.js"></script>
+</head>
+<body data-state="loading">
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <defs>
+    <symbol id="logo" viewBox="0 0 48 39">
+      <path d="M0 11 16 5l24-2-15 6zm4 10 16-6 24-2-15 6zm4 10 16-6 24-2-15 6z" fill="currentColor" stroke="none"/>
+    </symbol>
+    <symbol id="volume" viewBox="0 0 24 24"><path d="M4 9v6h3l5 4V5L7 9H4Zm12-1q3 4 0 8m3-11q5 7 0 14"/></symbol>
+    <symbol id="quiet" viewBox="0 0 24 24"><path d="M3 9v6h3l5 4V5L6 9H3Zm13 .5 5 5m-5 0 5-5"/></symbol>
+    <symbol id="fit" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
+    <symbol id="exit-fit" viewBox="0 0 24 24"><path d="M9 4v5H4m11-5v5h5m-5 11v-5h5M9 20v-5H4"/></symbol>
+    <symbol id="about" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.4"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19 19 5"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path d="M7 5.8v12.4L18 12Z" fill="currentColor"/></symbol>
+    <symbol id="stop" viewBox="0 0 24 24"><path d="M8 6v12M16 6v12" stroke-width="4"/></symbol>
+    <symbol id="redo" viewBox="0 0 24 24"><path d="M4 4v6h6m-6 0a8.2 8.2 0 1 1 .8 6.7"/></symbol>
+    <symbol id="route" viewBox="0 0 24 24"><circle cx="5" cy="16" r="2.5"/><circle cx="19" cy="8" r="2.5"/><path d="M8 16h1.5c4 0 1-8 5.5-8H16"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></symbol>
+    <symbol id="go" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></symbol>
+  </defs>
+</svg>
+
+<main id="stage" aria-labelledby="heading">
+  <div id="picture"><img src="assets/arrival.jpg" alt="" id="still" draggable="false" fetchpriority="high">
+    <canvas width="960" height="540" id="ocean" aria-label="Monterey Bay station underwater"></canvas>
+    <video id="preview" playsinline preload="none" poster="assets/arrival.jpg" hidden></video>
+  </div>
+  <div id="shade"></div>
+  <div id="caption" hidden></div>
+  <div id="top">
+    <button type="button" id="station" class="hud" aria-keyshortcuts="s" aria-pressed="false" disabled>
+      <svg class="line-logo"><use href="#logo"/></svg>
+      <span class="station-copy"><b>Monterey Bay</b><small><span data-en="Platform 1" data-ja="1番線">Platform 1</span><i></i>−18 m</small></span>
+      <svg class="route-icon"><use href="#route"/></svg>
+    </button>
+    <div class="tools">
+      <button type="button" id="lang" lang="ja">日本語</button>
+      <button type="button" class="tool" id="sound" aria-keyshortcuts="m" title="Turn on sound" aria-label="Turn on sound"><svg><use href="#quiet"/></svg></button>
+      <button type="button" class="tool" id="info" title="Journey details" aria-label="Journey details"><svg><use href="#about"/></svg></button>
+      <button type="button" class="tool" id="screen" title="Full screen" aria-label="Full screen"><svg><use href="#fit"/></svg></button>
+    </div>
+  </div>
+  <div id="entrance">
+    <header id="mast">
+      <div class="service"><strong>23:58</strong><span></span><b>Pacific 07</b></div>
+      <h1 id="heading">Last train<br><em>Below</em></h1>
+      <div class="destination"><span data-en="To San Francisco" data-ja="サンフランシスコ行き">To San Francisco</span></div>
+    </header>
+    <div id="decision">
+      <span id="subtitle" aria-live="polite"></span>
+      <button type="button" id="doors" aria-keyshortcuts="Space" disabled>
+        <span id="holdFill"></span>
+        <svg class="doors" viewBox="0 0 32 28" aria-hidden="true">
+          <path d="M13 4H7v20h6zm6 0h6v20h-6z" stroke-width="1.7"/>
+          <path d="m4 11-3 3 3 3m24-6 3 3-3 3" stroke-width="2"/>
+        </svg>
+        <span id="doorLabel">Hold to open</span>
+        <kbd>Space</kbd>
+      </button>
+      <div id="loading" role="status"><span data-en="Arriving" data-ja="まもなく到着">Arriving</span><progress value="0" max="1"></progress></div>
+    </div>
+    <button id="film" type="button" class="film-toggle" aria-keyshortcuts="f" disabled>
+      <span class="play-circle"><svg><use href="#play"/></svg></span>
+      <span><b data-en="Watch the film" data-ja="短編を上映">Watch the film</b><small>01:12</small></span>
+    </button>
+  </div>
+  <div id="transport">
+    <button type="button" id="return" class="text-control"><svg><use href="#redo"/></svg><span data-en="Back to platform" data-ja="ホームに戻る">Back to platform</span></button>
+    <button type="button" id="cc" class="tool" aria-keyshortcuts="c" aria-pressed="false" hidden><span>CC</span></button>
+    <button type="button" id="pause" class="tool" aria-label="Pause"><svg><use href="#stop"/></svg></button>
+    <span id="timer"></span><progress id="timeline" value="0" max="72" aria-label="Playback"></progress>
+  </div>
+  <section id="ending" hidden>
+    <img src="mark.svg" width="96" height="96" alt="">
+    <p data-en="Last Train Below" data-ja="海底の終電">Last Train Below</p>
+    <div class="actions">
+      <button type="button" class="text-control" id="replay"><svg><use href="#redo"/></svg><span data-en="Play again" data-ja="もう一度">Play again</span></button>
+      <button type="button" class="text-control" id="againFilm"><svg><use href="#play"/></svg><span data-en="Watch the film" data-ja="短編を上映">Watch the film</span></button>
+    </div>
+  </section>
+  <section id="fallback" hidden>
+    <h2 data-en="Last Train Below" data-ja="海底の終電">Last Train Below</h2>
+    <p id="reason" role="status"></p>
+    <div class="actions"><button type="button" class="text-control" id="watch"><svg><use href="#play"/></svg><span data-en="Play film" data-ja="短編を再生">Play film</span></button>
+      <a class="text-control hdrlink" hidden target="_blank" rel="noopener">YouTube 4K HDR <svg><use href="#go"/></svg></a>
+      <button class="text-control" type="button" id="retry" data-en="Try again" data-ja="再試行">Try again</button></div>
+  </section>
+  <output id="stats" hidden></output>
+  <noscript>To open the doors, enable JavaScript and use a WebGPU browser.</noscript>
+</main>
+<dialog aria-labelledby="ticket-heading" id="ticket">
+  <div class="ticket-rail"><svg class="line-logo"><use href="#logo"/></svg><b>Pacific 07</b>
+    <span data-en="Through service" data-ja="直通運転">Through service</span>
+    <button type="button" class="tool" id="dismiss" aria-label="Close" autofocus><svg><use href="#close"/></svg></button>
+  </div>
+  <div class="ticket-body">
+    <div class="stops"><b>Monterey Bay</b><svg><use href="#arrow"/></svg><b>San Francisco</b></div>
+    <div class="via">23:58 <span></span> Gilroy <span></span> San José <span></span> Millbrae</div>
+    <h2 id="ticket-heading" data-en="Last Train Below" data-ja="海底の終電">Last Train Below</h2>
+    <p id="livePremise" data-en="A school of 16,384 sardines has become the last train north. One fish is still on the platform. Can you hold the doors long enough?" data-ja="16,384匹のイワシが、北へ向かう最終列車になった。ホームにはまだ1匹。間に合うように扉を開けてあげてください。"></p>
+    <p id="filmPremise" hidden data-en="The last train north is a school of 16,384 sardines. One fish is still outside. Listen for two notes calling to each other across the doors." data-ja="北へ向かう終電は、16,384匹のイワシ。ホームに残されたのは、小さな一匹。扉の向こうとこちらで呼び合う、二つの音に耳を澄ませてください。"></p>
+    <p data-en="In this imaginary timetable, the train joins California High-Speed Rail at Gilroy. No transfers. No surfacing." data-ja="この架空のダイヤでは、ギルロイからカリフォルニア高速鉄道に直通。乗り換えなし。浮上もなし。"></p>
+    <dl id="platformKeys">
+      <dt>Space</dt><dd data-en="Hold the key or press and hold the scene" data-ja="キーか画面を長押しして扉を開ける"></dd>
+      <dt>Shift</dt><dd data-en="Hold and move the pointer to look around" data-ja="押しながらポインターを動かして見回す"></dd>
+      <dt>S</dt><dd data-en="Read the departure board" data-ja="行先案内を見る"></dd>
+      <dt>R · F · P</dt><dd data-en="Restart · Film · Pause" data-ja="最初から · 短編 · 一時停止"></dd>
+      <dt>C</dt><dd data-en="Sound captions during the film" data-ja="短編の音を字幕で表示"></dd>
+    </dl>
+    <dl id="filmKeys" hidden>
+      <dt>Space · P</dt><dd data-en="Pause or resume the film" data-ja="短編を一時停止・再生"></dd>
+      <dt>M</dt><dd data-en="Turn sound on or off" data-ja="音声のオン・オフ"></dd>
+      <dt>C</dt><dd data-en="Sound captions" data-ja="音を字幕で表示"></dd>
+    </dl>
+    <button id="accessible" type="button" data-en="Open the doors with one tap" data-ja="長押しせずに扉を開く"></button>
+    <div class="links">
+      <a class="hdrlink" hidden target="_blank" rel="noopener">4K HDR <svg><use href="#go"/></svg></a>
+      <a href="https://github.com/Yasei-no-otoko/last-train-below" rel="noopener" target="_blank">GitHub <svg><use href="#go"/></svg></a>
+      <a href="https://github.com/Yasei-no-otoko/last-train-below/releases/latest" rel="noopener" target="_blank">Windows <svg><use href="#go"/></svg></a>
+    </div>
+    <footer>
+      <b>Wildman Inc</b> · GPT-6.3 Astra · WebGPU + WASM<br>
+      <span data-en="Original score" data-ja="オリジナル音楽"></span> · Two Lights, One Fare
+      <div class="credits">
+        <a id="studies" href="./studies.html" target="_blank" rel="noopener" data-en="Rendering studies" data-ja="レンダリング比較">Rendering studies</a>
+        <a href="https://github.com/Yasei-no-otoko/last-train-below/blob/main/PROMPTS.md" target="_blank" rel="noopener" data-en="Production prompts" data-ja="制作プロンプト">Production prompts</a>
+        <a href="https://github.com/Yasei-no-otoko/last-train-below/blob/main/NOTICE.md" target="_blank" rel="noopener" data-en="Credits and rights" data-ja="クレジットと権利">Credits and rights</a>
+      </div>
+    </footer>
+  </div>
+</dialog>
+</body>
+</html>

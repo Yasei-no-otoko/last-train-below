@@ -1,0 +1,9 @@
+[package]
+name = "below-shaderc"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+naga = {version = "=31.0.1", features=["wgsl-in", "hlsl-out", "spv-out"]}
