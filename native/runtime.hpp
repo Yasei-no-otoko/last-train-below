@@ -16,7 +16,7 @@ struct Options {
     std::string api, captureSource="scene";
     int width=1920, height=1080, start=0, frames=0, samples=1, warmup=0;
     int captureDuty=0;
-    bool shareGpu=false;
+    bool shareGpu=false, captureGaps=false;
     std::string captureUid;
     uint32_t captureDriver=0;
     double fps=60, shutter=180;

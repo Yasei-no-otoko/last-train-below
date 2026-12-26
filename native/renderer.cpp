@@ -4,6 +4,8 @@
 #include "hud.hpp"
 #include "film_samples.hpp"
 #include "capture_pacing.hpp"
+#include "capture_gaps.hpp"
+#include "adapter_activity.hpp"
 #include "telemetry.hpp"
 #include <d3d12.h>
 
@@ -202,6 +204,9 @@ struct Renderer::Impl {
     DeviceInfo hardware;
     VideoTelemetry captureBudget;
     AdapterMemory adapterMemory;
+    gaps::MemoryGate gapGate;
+    AdapterActivity activity;
+    Clock::time_point gapResume{};
     std::atomic<uint32_t> errors{0};
     CoreInterface api{};
     SwapChainInterface flip{};
@@ -245,6 +250,8 @@ struct Renderer::Impl {
     explicit Impl(const Options& opt):options(opt) {}
     ~Impl();
     void initialize(void* window);
+    bool awaitGap(gaps::Phase phase, Trace& trace, int sample);
+    [[noreturn]] void yieldForPressure();
     void setupDisplay(void* window);
     void setupScene();
     void allocate();
@@ -349,9 +356,10 @@ void Renderer::Impl::initialize(void* window) {
                 "Insufficient process memory budget during setup");
     };
     if (options.shareGpu) {
-        waitForMemory(hardware,10);
+        if (!options.captureGaps) waitForMemory(hardware,10);
         adapterMemory.open(hardware);
-        checkRoom(2ull<<30);
+        if (options.captureGaps) activity.open(hardware);
+        if (!options.captureGaps) checkRoom(2ull<<30);
     }
     check(api.GetQueue(*device,QueueType::GRAPHICS,0,queue),"Graphics queue");
     check(api.CreateFence(*device,{},fence),"Execution fence");
@@ -361,9 +369,14 @@ void Renderer::Impl::initialize(void* window) {
     setupScene();
     deferred=canDefer();
     require(!graph->reuseFilmImages || !deferred,"Shared film targets require strict layer completion");
+    Trace startup{};
+    if (options.captureGaps) awaitGap(gaps::Phase::Acquire,startup,-1);
     allocate();
+    if (options.captureGaps) awaitGap(gaps::Phase::Setup,startup,-1);
     buildPasses();
-    if (options.shareGpu) {
+    if (options.captureGaps) {
+        awaitGap(gaps::Phase::Setup,startup,-1);
+    } else if (options.shareGpu) {
         checkRoom(512ull<<20);
         require(adapterMemory.available()>=(1024ull<<20),"Adapter memory pressure before upload");
     }
@@ -530,7 +543,8 @@ Buffer* Renderer::Impl::createBuffer(uint64_t bytes, MemoryLocation location, BU
     d.structureStride=uint32_t(stride);
     d.byteAddress=!stride && bool(usage&(BU::SHADER_RESOURCE|BU::SHADER_RESOURCE_STORAGE));
     Buffer* result=nullptr;
-    check(api.CreateCommittedBuffer(*device,location,0,d,result),"Allocating "+std::to_string(bytes)+" B");
+    const float priority=options.captureGaps && location==MemoryLocation::DEVICE?-.5f:0.f;
+    check(api.CreateCommittedBuffer(*device,location,priority,d,result),"Allocating "+std::to_string(bytes)+" B");
     ownedBuffers.push_back(result);
     return result;
 }
@@ -563,7 +577,8 @@ void Renderer::Impl::allocate() {
             td.width=Dim_t(desc.width); td.height=Dim_t(desc.height);
             td.depth=1; td.layerNum=1; td.sampleNum=1; td.mipNum=Dim_t(desc.mips);
             if (r.format==Format::D32_SFLOAT) td.optimizedClearValue.depthStencil.depth=1.f;
-            check(api.CreateCommittedTexture(*device,MemoryLocation::DEVICE,0,td,r.texture),"Texture "+name);
+            const float priority=options.captureGaps?-.5f:0.f;
+            check(api.CreateCommittedTexture(*device,MemoryLocation::DEVICE,priority,td,r.texture),"Texture "+name);
             ownedTextures.push_back(r.texture);
         } else if (r.constant()) {
             require(r.bufferUsage==BU::CONSTANT && r.bytes<=65536,"Invalid constant buffer "+name);
@@ -1212,6 +1227,58 @@ void Renderer::Impl::run(Trace& trace, int sample) {
     endChunk(&trace,chain!=nullptr);
 }
 
+[[noreturn]] void Renderer::Impl::yieldForPressure() {
+    require(options.shareGpu,"Local GPU memory budget too small for paced capture");
+    require(!errors.load() && api.GetFenceValue(*fence)==serial,
+            "GPU error or incomplete fence before handoff");
+    check(api.QueueWaitIdle(queue),"GPU handoff");
+    if (options.api=="dx12") {
+        auto* dx=static_cast<ID3D12Device*>(api.GetDeviceNativeObject(device));
+        require(dx && SUCCEEDED(dx->GetDeviceRemovedReason()),
+                "Device lost before handoff");
+    }
+    throw CapturePressure{};
+}
+
+bool Renderer::Impl::awaitGap(gaps::Phase phase, Trace& trace, int sample) {
+    require(options.shareGpu && options.api=="dx12","Capture gaps need shared DX12");
+    auto* dx=static_cast<ID3D12Device*>(api.GetDeviceNativeObject(device));
+    auto health=[&] {
+        gaps::validateCompletion(serial,api.GetFenceValue(*fence),errors.load()!=0,
+                                 dx && SUCCEEDED(dx->GetDeviceRemovedReason()));
+    };
+    unsigned polls=0;
+    const auto outcome=gapGate.awaitRoom(phase,[&] {
+        trace.vramAvailable=false;
+        const auto room=adapterMemory.available(true);
+        captureBudget.sample(trace);
+        require(trace.vramAvailable,"Capture gap lost its DXGI memory reading");
+        health();
+        if (phase==gaps::Phase::Acquire && ++polls%(60000/gaps::pollMs)==0) {
+            std::fprintf(stderr,"Waiting for capture gap, adapter free %llu MiB\n",
+                         static_cast<unsigned long long>(room>>20));
+            std::fflush(stderr);
+        }
+        return gaps::Reading{room,trace.vramBytes,trace.budgetBytes,activity.otherPercent()};
+    },[] {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+            Clock::now().time_since_epoch()).count();
+    },[](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); });
+    if (outcome.sleeps || outcome.handoff) {
+        std::fprintf(stderr,"Capture gap at sample %d, %lld ms, %s\n",sample,
+                     static_cast<long long>(outcome.elapsedMs),
+                     outcome.handoff?"release":"ready");
+        std::fflush(stderr);
+    }
+    if (outcome.handoff) {
+        // Initialization runs outside the render retry loop.
+        require(phase==gaps::Phase::Submit,"No safe capture window during setup");
+        yieldForPressure();
+    }
+    if (outcome.elapsedMs>=1000) gapResume=Clock::now();
+    return outcome.sleeps!=0;
+}
+
 Trace Renderer::Impl::render(const Input& input) {
     const auto start=Clock::now();
     Trace trace;
@@ -1222,7 +1289,12 @@ Trace Renderer::Impl::render(const Input& input) {
     }
     CapturePacing pacing(options.captureDuty);
     for (int sample=0;sample<options.samples;++sample) {
-        if (options.captureDuty && sample%4==0) {
+        if (options.captureGaps && sample%4==0) {
+            if (awaitGap(gaps::Phase::Submit,trace,sample)) pacing.restartClock();
+            const auto recent=gapResume==Clock::time_point{}?-1:
+                std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-gapResume).count();
+            pacing.limit(gaps::allowedDuty(options.captureDuty,recent));
+        } else if (options.captureDuty && sample%4==0) {
             trace.vramAvailable=false;
             captureBudget.sample(trace);
             require(trace.vramAvailable && trace.budgetBytes,
@@ -1236,16 +1308,7 @@ Trace Renderer::Impl::render(const Input& input) {
                                                    static_cast<unsigned long long>(room>>20));
                 std::fprintf(stderr,"\n");
                 std::fflush(stderr);
-                require(options.shareGpu,"Local GPU memory budget too small for paced capture");
-                require(!errors.load() && api.GetFenceValue(*fence)==serial,
-                        "GPU error or incomplete fence before handoff");
-                check(api.QueueWaitIdle(queue),"GPU handoff");
-                if (options.api=="dx12") {
-                    auto* dx=static_cast<ID3D12Device*>(api.GetDeviceNativeObject(device));
-                    require(dx && SUCCEEDED(dx->GetDeviceRemovedReason()),
-                            "Device lost before handoff");
-                }
-                throw CapturePressure{};
+                yieldForPressure();
             }
         }
         Input in=input;
@@ -1271,6 +1334,10 @@ Trace Renderer::Impl::render(const Input& input) {
 
 void Renderer::Impl::capture(std::FILE* file) {
     require(captureReadback && file,"Capture was not configured");
+    if (options.captureGaps) {
+        Trace memory{};
+        awaitGap(gaps::Phase::Submit,memory,options.samples);
+    }
     beginChunk(false);
     transitions.texture(*output,{A::COPY_SOURCE,L::COPY_SOURCE,S::COPY},0);
     transitions.emit(api,*cmd);

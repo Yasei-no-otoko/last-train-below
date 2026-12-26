@@ -40,9 +40,9 @@ public:
             PdhAddEnglishCounterW(query,std::wstring(path.begin(),path.end()).c_str(),0,&counter)!=ERROR_SUCCESS)
             throw std::runtime_error("Could not open adapter memory counter");
     }
-    uint64_t available() {
+    uint64_t available(bool fresh=false) {
         auto now=Clock::now();
-        if (now<next) return lastFree;
+        if (!fresh && now<next) return lastFree;
         PDH_FMT_COUNTERVALUE value{};
         if (!counter || PdhCollectQueryData(query)!=ERROR_SUCCESS ||
             PdhGetFormattedCounterValue(counter,PDH_FMT_LARGE|PDH_FMT_NOCAP100,nullptr,&value)!=ERROR_SUCCESS ||
@@ -100,6 +100,11 @@ public:
     ~CapturePacing() { if (timer) CloseHandle(timer); }
     CapturePacing(const CapturePacing&)=delete;
     CapturePacing& operator=(const CapturePacing&)=delete;
+
+    // Called after a completed group's checkpoint and before the next
+    // group. An idle gap cannot count toward the next group's duty.
+    void restartClock() { start=Clock::now(); }
+    void limit(int maximum) { duty=maximum; }
 
     void checkpoint(int completed, int total, double gpuMs) {
         if (!duty || (completed%4 && completed!=total)) return;

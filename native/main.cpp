@@ -63,6 +63,7 @@ Offline and measurement options
   --samples N --shutter DEGREES     Film capture only. FP32 accumulation with shutter jitter.
   --capture-duty PERCENT            Pace offline film samples using the GPU clock (1 to 99).
   --share-gpu                       Wait for adapter memory and yield it under pressure.
+  --capture-gaps                    DX12 only. Pause between sample groups with --share-gpu.
   --benchmark FILE.json             Headless fixed-rate run. Specify --film to follow the film.
   --warmup N --profile              Unmeasured warmup and optional per-pass GPU timestamps.
   --strict-oit                      Check every layer batch before starting postprocessing.
@@ -117,6 +118,7 @@ Launch arguments(int argc, wchar_t** argv) {
         else if (key==L"--samples") o.samples=integer(1,4096);
         else if (key==L"--capture-duty") o.captureDuty=integer(1,99);
         else if (key==L"--share-gpu") o.shareGpu=true;
+        else if (key==L"--capture-gaps") o.captureGaps=true;
         else if (key==L"--fps") o.fps=number(1,240);
         else if (key==L"--shutter") o.shutter=number(0,360);
         else if (key==L"--capture") o.capture=arg();
@@ -168,6 +170,8 @@ Launch arguments(int argc, wchar_t** argv) {
         throw std::invalid_argument("Capture pacing requires an offline film without benchmarking");
     if (o.shareGpu && (!o.captureDuty || o.samples<2 || o.width>3840 || o.height>2160))
         throw std::invalid_argument("--share-gpu needs paced multi-sample capture up to 3840 x 2160");
+    if (o.captureGaps && (!o.shareGpu || o.api!="dx12" || launch.automatic))
+        throw std::invalid_argument("--capture-gaps needs --share-gpu and explicit --api dx12");
     if (o.benchmark==L"-" || (!o.benchmark.empty() && o.benchmark==o.capture))
         throw std::invalid_argument("Use a distinct JSON file for --benchmark");
     if (launch.hidden && !o.frames) throw std::invalid_argument("--hidden requires --frames N");
@@ -366,6 +370,9 @@ void headless(Launch& launch) {
         for (;;) {
             try {
                 t=renderer->render(input);
+                // The gap check just before readback may yield. No bytes
+                // have been written at that point. Write errors stay fatal.
+                if (stream && opt.captureGaps) renderer->capture(stream);
                 break;
             } catch (const CapturePressure&) {
                 // A voluntary handoff, with no outstanding GPU commands.
@@ -376,7 +383,10 @@ void headless(Launch& launch) {
                     throw std::runtime_error("GPU memory pressure persisted");
                 std::fprintf(stderr,"Released scene at frame %d, handoff %d of 4\n",opt.start+i,yields);
                 std::fflush(stderr);
-                waitForMemory(before,40);
+                // A fresh acquisition in gap mode already needs four
+                // consecutive quiet samples and the full setup margin.
+                if (!opt.captureGaps) waitForMemory(before,40);
+                else std::this_thread::sleep_for(std::chrono::seconds(1));
                 opt.captureUid=before.uid;
                 opt.captureDriver=before.driver;
                 renderer=openRenderer(launch,nullptr);
@@ -395,7 +405,7 @@ void headless(Launch& launch) {
         }
         t.elapsedMs=std::chrono::duration<double,std::milli>(Clock::now()-measuredStart).count();
         telemetry.sample(t);
-        if (stream) renderer->capture(stream);
+        if (stream && !opt.captureGaps) renderer->capture(stream);
         if (!opt.benchmark.empty()) log.push_back(std::move(t));
         if ((i+1)%120==0) std::fprintf(stderr,"%d/%d\n",i+1,opt.frames);
     }

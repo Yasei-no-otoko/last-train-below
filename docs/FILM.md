@@ -144,6 +144,71 @@ if ($LASTEXITCODE -eq 0) { .\film_graph.exe }
 Pop-Location
 ~~~
 
+### Short idle windows on Direct3D 12
+
+A machine doing two kinds of graphics work can have short pauses in
+the middle of an otherwise busy minute. To keep a partially integrated
+exposure across a pause, set an explicit DX12 backend and add
+`--capture-gaps` to the sharing options. This is an optional setting
+in the source build. Use a fresh output directory for a different
+renderer binary.
+
+~~~powershell
+$gapDir = Join-Path $HOME 'Videos\LastTrainBelow\gaps'
+$gap = @('--output', $gapDir, '--api', 'dx12', '--samples', '256',
+         '--chunk-seconds', '1', '--capture-duty', '84', '--share-gpu', '--capture-gaps')
+python -B tools/film.py checkpoints @gap --sections 0
+~~~
+
+The [activity reader](../native/adapter_activity.hpp) sums the other
+clients of each engine on this adapter using Windows performance counters.
+It uses the busiest sum as a pressure signal. Duplicated or delayed accounting
+can inflate this number. The monitor also checks dedicated memory on the
+adapter and the process budget. [Shared GPU memory](https://devblogs.microsoft.com/directx/gpus-in-the-task-manager/)
+is system RAM. The player requests a lower [residency priority](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12device1-setresidencypriority)
+for its own GPU-local scene buffers and textures. It never adds shared RAM
+to the reported available local memory.
+
+This mode replaces the initial ten-reading check. Before the scene is
+allocated, four clear readings 125 ms apart must show 3 GiB free, 2 GiB
+left in the process budget and less than 25% on the busiest external engine.
+During setup, before each group and before readback, check for a completed
+fence and a healthy device. The [gate](../native/capture_gaps.hpp) reserves
+room for the difference between peak and current process usage in case data
+must move back into local memory.
+
+* Keep working with at least 1,664 MiB of adjusted adapter room, 512 MiB
+  of adjusted budget headroom and external activity under 40%. At a pause,
+  keep the FP32 sum and the next shutter index. Resume on three clear
+  readings with 1,792 MiB of room, 640 MiB of headroom and activity under
+  25%. The checks cannot predict new work arriving during a group.
+* The requested duty is a ceiling on the pacing target. Sustained work
+  targets at most 64%. For three seconds after a pause of at least a
+  second the target may rise to 84%. Neither setting overrides the fence
+  checks or changes the samples. The pacing clock restarts when work resumes.
+* If unadjusted free local memory or process headroom falls below 512 MiB,
+  release the scene immediately after checking queue health. Also release
+  it after 12 seconds with less than 1 GiB adjusted room or less than
+  512 MiB adjusted budget headroom. An engine-only pause can last up to
+  two minutes with the sum intact.
+* After a release wait one second, then require the same driver, adapter
+  and four-reading acquisition check. The limits remain four handoffs
+  per invocation and one hour for each acquisition. Only an unfinished
+  exposure is repeated. A release during setup stops that launch.
+* A missing rate for a new external client keeps the gate closed until
+  readings recover. A missing array of engine rates blocks submission
+  and stops the job on the fifth consecutive invalid interval. A failed
+  memory query, a failed fence or device loss stops the job.
+
+Run the [portable test](../tests/capture_gaps.cpp) to exercise the gate,
+duty ceilings, fault paths and sample order under simulated pressure.
+
+~~~powershell
+New-Item -ItemType Directory -Force build/film-test | Out-Null
+cl /nologo /std:c++20 /W4 /WX /fp:precise /O2 /EHsc tests/capture_gaps.cpp /Fo:build/film-test/gaps.obj /Fe:build/film-test/gaps.exe
+.\build\film-test\gaps.exe
+~~~
+
 ### What the renderer writes
 
 Each section calls the renderer with zero-based frame numbers. A typical command
@@ -192,6 +257,7 @@ $plan = '512,512,256,256,256,256,1024,256,1024,256,256,256,256,256,256,256,256,2
 $resume = @('--output', $filmDir, '--api', 'dx12', '--replan-unfinished', '--section-samples', $plan)
 python -B tools/film.py checkpoints @resume
 python -B tools/film.py master @resume
+python -B tools/film.py social @resume
 python -B tools/film.py cut @resume
 python -B tools/film.py fallback @resume
 python -B tools/film.py verify @resume --target all --deep
@@ -261,6 +327,14 @@ informed the choice of 30 fps and the bitrate cap.
 | 64–68 | 20–24 | Tail wink |
 
 ## Colour and verification
+
+Each FFV1 checkpoint is a single 12-bit RGB stream. Verify the dimensions,
+colour tags, frame count, keyframes and local timestamps before hashing
+the decoded planes. Slice CRC errors can leave the visible pixels unchanged
+and the decoder can still exit successfully. Reject any error-level output
+from the decoder as well as a failed process, unexpected byte count or
+pixel hash mismatch. The [CPU tests](../tests/film_test.py) flip one bit
+in a test frame's CRC and check that the stream is rejected.
 
 The HDR signal uses [203 cd/m² reference white](https://www.itu.int/dms_pub/itu-r/opb/rep/R-REP-BT.2408-8-2024-PDF-E.pdf)
 at linear 1.0. Negative components clamp to zero and are counted. For a pixel with

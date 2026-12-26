@@ -14,6 +14,7 @@ import tempfile
 import time
 from uuid import uuid4
 
+import av
 import numpy as np
 
 import film_color
@@ -132,7 +133,7 @@ def schedule(samples, spec):
 
 class Capture:
     def __init__(self, ffmpeg, folder, renderer, api, samples, threads, spec=Spec(),
-                 *, replan=False, capture_duty=0, share_gpu=False):
+                 *, replan=False, capture_duty=0, share_gpu=False, capture_gaps=False):
         self.ffmpeg, self.folder, self.renderer = ffmpeg, folder, renderer
         require(type(capture_duty) is int and 0 <= capture_duty < 100,
                 "use a whole GPU duty percentage between 1 and 99, or 0 to disable pacing")
@@ -140,6 +141,7 @@ class Capture:
         # with a different duty using the same binary and sample schedule.
         self.capture_duty = capture_duty
         self.share_gpu = share_gpu
+        self.capture_gaps = capture_gaps
         # Unspecified settings have capture defaults. Transferred encodes can
         # instead discover a single consistent API and plan from the records.
         self.expect_api, self.expect_samples = api is not None, samples is not None
@@ -149,6 +151,8 @@ class Capture:
         api = api or "dx12"
         samples = 8 if samples is None else samples
         validate_samples(samples, spec)
+        if capture_gaps:
+            require(share_gpu and api == "dx12", "--capture-gaps requires --share-gpu and DX12")
         if share_gpu:
             require(capture_duty and min(schedule(samples, spec)) > 1,
                     "--share-gpu requires --capture-duty and two or more samples per frame")
@@ -194,7 +198,8 @@ class Capture:
                 "--height", str(s.height), "--film", "--start", str(start),
                 "--frames", str(count), "--samples", str(samples), "--capture", "-",
                 *(["--capture-duty", str(self.capture_duty)] if self.capture_duty else []),
-                *(["--share-gpu"] if self.share_gpu else [])]
+                *(["--share-gpu"] if self.share_gpu else []),
+                *(["--capture-gaps"] if self.capture_gaps else [])]
 
     def ffv1_cmd(self, path):
         s = self.spec
@@ -206,13 +211,50 @@ class Capture:
                 "-threads", str(min(slices, self.threads)), "-pix_fmt", "gbrp12le",
                 *GBR_PQ, "-fps_mode", "passthrough", path]
 
-    def pixel_hash(self, path):
-        cmd = [*self.command, "-err_detect", "explode", "-threads", str(self.threads),
-               "-i", path, "-map", "0:v:0", "-c:v", "rawvideo", "-pix_fmt", "gbrp12le",
-               "-fps_mode", "passthrough", "-f", "hash", "-hash", "sha256", "pipe:1"]
-        result = subprocess.check_output(cmd).decode().strip()
-        require(result.startswith("SHA256="), f"unexpected FFmpeg hash output {result}")
-        return result.split("=", 1)[1]
+    def pixel_hash(self, path, count):
+        """Verify one complete section. No temporary file holds decoded pixels."""
+        s = self.spec
+        with av.open(str(path), mode="r") as media:
+            require(len(media.streams) == len(media.streams.video) == 1, "expected a single video")
+            stream = media.streams.video[0]
+            c = stream.codec_context
+            require(c.codec.name == "ffv1" and c.format is not None and c.format.name == "gbrp12le", "wrong FFV1 format")
+            require((c.width, c.height) == (s.width, s.height) and stream.average_rate == FPS,
+                    "wrong FFV1 dimensions or frame rate")
+            require((c.color_primaries, c.color_trc, c.colorspace, c.color_range) == (9, 16, 0, 2),
+                    "wrong FFV1 colour metadata")
+            # Demux only. Matroska millisecond rounding costs at most 0.03 frames.
+            seen = 0
+            for packet in media.demux(stream):
+                if not packet.size:
+                    continue
+                require(seen < count and packet.is_keyframe and not packet.is_corrupt,
+                        f"unexpected or damaged FFV1 packet {seen}")
+                require(packet.pts is not None and abs(packet.pts * stream.time_base * FPS - seen) <= .031,
+                        f"irregular FFV1 timestamp at local frame {seen}")
+                seen += 1
+            require(seen == count, f"expected {count} FFV1 packets, got {seen}")
+        cmd = [*self.command, "-filter_threads", "1", "-err_detect", "crccheck+explode",
+               "-threads", str(self.threads), "-thread_type", "slice", "-thread_queue_size", "1",
+               "-i", path, "-map", "0:v:0",
+               "-noautoscale", "-c:v", "rawvideo", "-threads:v", "1", "-pix_fmt", "+gbrp12le",
+               "-fps_mode", "passthrough", "-thread_queue_size", "1", "-f", "rawvideo", "pipe:1"]
+        left = s.width * s.height * 6 * count
+        pixels = hashlib.sha256()
+        buf = memoryview(bytearray(1 << 20))
+        # FFV1 slice CRC failures can be logged at error level without a failing
+        # process exit code. self.command already specifies -v error and -xerror.
+        with tempfile.TemporaryFile() as errors:
+            with pipe(cmd, stdout=subprocess.PIPE, stderr=errors, bufsize=0) as decoder:
+                while n := decoder.stdout.readinto(buf):
+                    left -= n
+                    require(left >= 0, "unexpected extra FFV1 pixels")
+                    pixels.update(buf[:n])
+            errors.seek(0)
+            message = errors.read(2048)
+            require(not message, f"FFV1 decoder error: {message.decode(errors='replace')}")
+        require(left == 0, f"FFV1 stream missing {left} decoded bytes")
+        return pixels.hexdigest()
 
     def path(self, start):
         return self.parts / f"{start:06d}.mkv"
@@ -270,7 +312,7 @@ class Capture:
         require(path.stat().st_size == data["bytes"] and sha256(path) == data["sha256"],
                 f"damaged checkpoint at {start}")
         if deep:
-            require(self.pixel_hash(path) == data["pixelsSha256"], f"pixel mismatch at {start}")
+            require(self.pixel_hash(path, count) == data["pixelsSha256"], f"pixel mismatch at {start}")
         return data
 
     def renderer_log(self, start):
@@ -354,7 +396,7 @@ class Capture:
                         print(f"captured {i+1}/{s.frames} in {time.monotonic()-t0:.1f}s this section",
                               flush=True)
         require(self.identity() == identity, "renderer or assets changed while capturing")
-        require(self.pixel_hash(temp) == raw_sha.hexdigest(), "FFV1 lossless round trip failed")
+        require(self.pixel_hash(temp, count) == raw_sha.hexdigest(), "FFV1 lossless round trip failed")
         data = dict(source=identity, sha256=sha256(temp), pixelsSha256=raw_sha.hexdigest(),
                     sampleCount=schedule(identity["samples"], s)[start // s.chunk],
                     bytes=temp.stat().st_size, frames=rows, levels=light_levels(rows))

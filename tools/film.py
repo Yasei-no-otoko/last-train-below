@@ -239,6 +239,8 @@ def main():
                    help="target GPU time percentage for offline capture, 0 for unrestricted")
     p.add_argument("--share-gpu", action="store_true",
                    help="with --capture-duty and multiple samples, wait for adapter memory")
+    p.add_argument("--capture-gaps", action="store_true",
+                   help="with --share-gpu on DX12, pause between sample groups under pressure")
     sampling = p.add_mutually_exclusive_group()
     sampling.add_argument("--samples", type=int, help="samples averaged by renderer, default 8")
     sampling.add_argument("--section-samples", type=lambda s: tuple(map(int, s.split(","))),
@@ -270,7 +272,8 @@ def main():
     job = Capture(ffmpeg, folder, args.renderer.resolve(), args.api,
                   args.section_samples or args.samples, args.threads,
                   spec=Spec(chunk=args.chunk_seconds*FPS), replan=args.replan_unfinished,
-                  capture_duty=args.capture_duty, share_gpu=args.share_gpu)
+                  capture_duty=args.capture_duty, share_gpu=args.share_gpu,
+                  capture_gaps=args.capture_gaps)
     if args.command == "doctor":
         return doctor(ffmpeg, folder, job.renderer, args.threads)
     if args.command in ("checkpoints", "all"):

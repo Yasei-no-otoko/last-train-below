@@ -6,6 +6,7 @@ import json
 import math
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -411,6 +412,14 @@ class FilmTests(unittest.TestCase):
                           capture_duty=53, share_gpu=True)
         self.assertEqual(guarded.renderer_cmd(0, 1)[-3:],
                          ["--capture-duty", "53", "--share-gpu"])
+        gaps = Capture(None, Path("."), None, "dx12", 256, 2, capture_duty=84,
+                       share_gpu=True, capture_gaps=True)
+        self.assertEqual(gaps.renderer_cmd(0, 1)[-4:],
+                         ["--capture-duty", "84", "--share-gpu", "--capture-gaps"])
+        for api, shared in [("vulkan", True), ("dx12", False)]:
+            with self.assertRaisesRegex(ValueError, "--capture-gaps"):
+                Capture(None, Path("."), None, api, 256, 2, capture_duty=53,
+                        share_gpu=shared, capture_gaps=True)
         for duty, samples in [(0, 2), (53, 1), (53, [2, 1, 2])]:
             with self.assertRaisesRegex(ValueError, "--share-gpu"):
                 Capture(None, Path("."), None, "dx12", samples, 2, SMALL,
@@ -457,6 +466,23 @@ class FilmTests(unittest.TestCase):
             root = Path(tmp)
             job = Fake(root)
             job.checkpoints([1])
+            # A damaged CRC can leave all decoded pixels intact. Depending
+            # on the FFmpeg build it can also leave a successful exit code.
+            # The reference file itself must stay readable.
+            with av.open(str(job.path(21))) as media:
+                packet = bytes(next(media.demux(media.streams.video[0])))
+            raw = bytearray(job.path(21).read_bytes())
+            raw[raw.index(packet) + len(packet) - 1] ^= 1
+            damaged = root / "bad-crc.mkv"
+            damaged.write_bytes(raw)
+            with self.assertRaises((ValueError, subprocess.CalledProcessError)):
+                job.pixel_hash(damaged, 21)
+            for count in (20, 22):
+                with self.assertRaisesRegex(ValueError, "FFV1 packet"):
+                    job.pixel_hash(job.path(21), count)
+            other = Capture(job.ffmpeg, root, None, "vulkan", 1, 4, Spec(180, 320))
+            with self.assertRaisesRegex(ValueError, "FFV1 dimensions"):
+                other.pixel_hash(job.path(21), 21)
             job.checkpoints()
             self.assertEqual(job.starts, [21, 0, 42])
             job.samples += 1
