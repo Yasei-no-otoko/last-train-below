@@ -9,7 +9,7 @@ const sound = new Sound();
 const stats = query.has('stats');
 const light = query.has('light');
 const uhd = !light && query.has('uhd');
-const hdrUrl = '';
+const hdrUrl = 'https://youtu.be/X1biohmJlvA';
 const posterFilm = 'assets/film.mp4';
 const {min, max, exp, floor} = Math;
 const clamp = n => min(1, max(-1, n));
@@ -26,7 +26,7 @@ let joined = false, reset = true, paused = false, muted = true, choseMute = fals
 let filmGate = null, soundEpoch = 0;
 let x = 0, y = 0, goalX = 0, goalY = 0, retryUntil = 0, routeUntil = 0;
 let time = 0, last = 0, pausedForInfo = false, videoWasPlaying = false, videoFailed = false;
-let lastMove = 0, mediaClock = 0, firstPaint = true;
+let lastMove = 0, firstPaint = true;
 let connecting = true, slowStart = false, chosePreview = false;
 // The same 72-second score plays in the rendered film and MP4. During
 // live boarding the passenger sets the timing, so these cues are film-only.
@@ -231,8 +231,8 @@ function watch() {
     movie.hidden=false;
     if(!movie.getAttribute('src'))movie.src=posterFilm;
     if(movie.readyState)movie.currentTime=0;
-    film=true; paused=false; time=0; mediaClock=0;
-    $('timer').textContent='00:00'; $('timeline').value=0;
+    film=true; paused=false; time=0;
+    updatePosition(0);
     changeState('playing'); startAudio(); labels();
     movie.play().catch(onPlayRejected);
   }
@@ -282,8 +282,19 @@ $('watch').onclick=watch;
 $('cc').onclick=toggleCaptions;
 $('pause').onclick=()=>pause(!paused);
 movie.addEventListener('error',failedVideo);
+function updatePosition(elapsed) {
+  const label=clock(elapsed);
+  if ($('timer').textContent!==label) $('timer').textContent=label;
+  $('timeline').max=film?72:38;
+  $('timeline').value=elapsed;
+}
+function moviePosition() {
+  // A seek while paused does not advance the simulation clock.
+  if (!movie.hidden && ui()==='playing') updatePosition(movie.currentTime);
+}
 movie.addEventListener('ended',finished);
-movie.addEventListener('timeupdate',()=>{mediaClock=movie.currentTime;});
+movie.addEventListener('timeupdate',moviePosition);
+movie.addEventListener('seeked',moviePosition);
 for(const a of document.querySelectorAll('.hdrlink')){
   if (hdrUrl) {a.href=hdrUrl; a.hidden=false;}
 }
@@ -375,10 +386,7 @@ function draw(now) {
   if(document.hidden || $('ticket').open || paused || ui()==='ended')return;
   if(ui()==='playing'){
     body.classList.toggle('idle',now-lastMove>2350 && !$('transport').querySelector(':focus-visible') && !document.querySelector('#top :focus-visible') && !paused);
-    const elapsed=movie.hidden?(film?time:max(0,(frame?.[18]??-16)+16)):mediaClock;
-    $('timer').textContent=clock(elapsed);
-    $('timeline').max=film?72:38;
-    $('timeline').value=elapsed;
+    if (movie.hidden) updatePosition(film?time:max(0,(frame?.[18]??-16)+16));
   }
   if(!engine || !movie.hidden || ui()==='loading' || ui()==='fallback')return;
   // A film selected by the visitor starts on its first frame, including

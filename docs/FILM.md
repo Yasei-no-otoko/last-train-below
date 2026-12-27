@@ -501,3 +501,137 @@ After upload and processing, look for the HDR label in the YouTube quality menu
 and confirm the 2160p60 rendition on a compatible device. [YouTube's HDR guidance](https://support.google.com/youtube/answer/7126552?hl=en)
 describes supported formats and playback. Local metadata verification covers
 the delivered file. Record physical playback and the hosted rendition separately.
+
+## Reproduce the released film
+
+The [YouTube edition](https://youtu.be/X1biohmJlvA) and the small film in the browser
+came from the same set of 2,457,600 camera samples. The film uses
+256 to 1,024 samples per frame. The widest apertures near the
+doors need more samples to smooth out highlights on distant scales.
+The one-second checkpoints let us spend more time on those views.
+
+The 12-bit grade reached a measured MaxCLL of 987 cd/m² and
+MaxFALL of 45 cd/m². The highest single component occurs
+at 54.50 seconds. The 10-bit master carries those measurements.
+The service transcodes the upload for playback.
+
+Use the [native source build](BUILD.md) and the toolchain above, including
+SciPy 1.16.2 for the [score](../audio/README.md). Run from a fresh PowerShell
+window at the repository root. Choose a new working folder. Each line of
+the sample list covers twelve seconds, starting at zero. The example
+uses 24 CPU threads. Reduce that number on a smaller machine.
+
+~~~powershell
+$project = Join-Path $HOME 'Videos\LastTrainBelow\release'
+$score = Join-Path $project 'audio'
+$movie = Join-Path $project 'film'
+python -B audio/render.py --masters $score
+if ($LASTEXITCODE) { throw "Could not render the score" }
+$plan = @(
+    256, 256, 256, 256, 256, 256, 256, 256, 256, 256, 256, 512
+    512, 512, 1024, 512, 512, 512, 256, 256, 512, 512, 1024, 1024
+    1024, 1024, 1024, 1024, 512, 256, 256, 256, 512, 1024, 1024, 1024
+    1024, 1024, 512, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 512
+    512, 512, 512, 256, 256, 256, 256, 512, 512, 512, 512, 512
+    512, 512, 512, 512, 256, 256, 256, 256, 512, 512, 512, 512
+) -join ','
+$settings = @('--output', $movie, '--api', 'dx12',
+              '--section-samples', $plan, '--chunk-seconds', '1', '--replan-unfinished',
+              '--crf', '3', '--threads', '24')
+python -B tools/film.py checkpoints @settings --capture-duty 64 --share-gpu --capture-gaps
+if ($LASTEXITCODE) { throw "Check the capture diagnostics" }
+python -B tools/film.py master @settings --preset slower
+if ($LASTEXITCODE) { throw "Check the master encode" }
+python -B tools/film.py social @settings --preset slow
+if ($LASTEXITCODE) { throw "Check the social encode" }
+python -B tools/film.py cut @settings --preset slow
+if ($LASTEXITCODE) { throw "Check the cut encode" }
+python -B tools/film.py fallback @settings --preset slower --web-two-pass
+if ($LASTEXITCODE) { throw "Check the fallback encode" }
+python -B tools/film.py verify @settings --target all --deep
+~~~
+
+The browser film uses `--web-two-pass`. We convert once to a temporary
+1,280 × 720 YUV file and let x264 read the same 2,160 frames twice.
+The first pass measures motion and detail. The second spends more bits
+on the moving school, with a target of 2.59 Mb/s for video and an 8 Mb/s
+peak. Both passes use the same 4:2:0 samples. Allow 3.2 GB of temporary
+space. The export checks the 25 MiB size limit before replacing the film.
+The regular one-pass option above remains available without the flag.
+
+The example fixes all sample counts from the start. During production
+we revised the counts for unfinished sections and varied the GPU duty
+between 54 and 84 percent. The duty setting controls when a new batch
+of samples can run. It has no effect on the shutter or lens positions.
+To use the optional [host memory cache](#keeping-complete-frames-in-host-memory),
+install `psutil==7.1.0` and add `--retain-frames` to the `checkpoints` command
+only. Pausing in the middle of an exposure preserves
+the sample order. In a comparison at 256 samples per frame on the same
+Radeon RX 6900 XT, all 120 opening frames matched the original
+capture exactly in all three 12-bit channels. Other drivers, compilers
+and encoder runs can produce different bytes.
+
+### Sharing the GPU during a long exposure
+
+After the first [production prompts](../PROMPTS.md), the creator sent a
+Task Manager graph and this observation during capture.
+
+> 共有VRAMに余裕があり、GPUに遊休時間が生じています。
+
+There was spare shared GPU memory and the GPU had idle periods. In the
+log for the first second, frame 18 had reached 128 of 256 samples.
+It waited for 52.984 seconds, then continued from the same accumulator.
+The system RAM cache holds finished frames. The GPU keeps the unfinished
+pixel sums. A busy video engine can now run alongside limited drawing
+when the other engines and local memory budget allow it.
+
+The release used two separate capture folders. We recorded 25
+one-second sections before [the change to codec pacing](../native/engine_pressure.hpp)
+and the other 47 after it. We kept the same scene, shaders, grade,
+device and camera. As a check, we rendered 13 frames under both builds
+at the original counts of 256, 512 or 1,024 samples. All 12-bit channel
+values and per-frame measurements matched for those frames. The final
+edit copied whole FFV1 sections without recompression and preserved
+each capture record. A new render only needs the current build.
+
+### Real-time 4K HDR on the Radeon RX 6900 XT
+
+The Windows player targets 30 fps at native 3840 × 2160 with HDR enabled.
+The film above uses a separate, offline 60 fps render. Both use the same
+[ordering and water integration](TRANSPARENCY.md).
+
+To exercise HDR on Windows, we ran the [release build](https://github.com/Yasei-no-otoko/last-train-below/releases/tag/v1.0.0)
+on a Radeon RX 6900 XT with an active 4K HDR display. We checked the
+executable, assets and shaders against the release ZIP. The player reported
+`dx12 3840 x 2160 scRGB quality` on all five runs. We stepped through
+the entire 72-second scene at 30 Hz and timed the process from launch to exit.
+The timer includes initialization, drawing and swap chain presentation calls.
+
+| Run | Seconds for 2,160 frames |
+| --- | ---: |
+| 1 | 37.253 |
+| 2 | 37.381 |
+| 3 | 36.933 |
+| 4 | 39.529 |
+| 5 | 37.102 |
+
+The slowest run completed the work in 39.53 seconds. This is a throughput
+test. A hidden window uses the HDR swap chain without playing audio or
+showing the image on the desktop. The numbers do not measure panel refresh
+or guarantee a minimum frame rate. The [separate timing study](PERFORMANCE.md)
+records slow frames when other applications shared the GPU.
+
+To repeat it, enable HDR on the display. Open PowerShell in the extracted
+release folder and use the following command. Each run should report
+`scRGB quality`. An SDR fallback makes that run unsuitable for this test.
+
+~~~powershell
+1..5 | ForEach-Object {
+    Start-Sleep -Seconds 3
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    .\LastTrainBelow.exe --api dx12 --film --hdr --width 3840 --height 2160 --fps 30 --frames 2160 --hidden --mute
+    $watch.Stop()
+    if ($LASTEXITCODE) { throw "The player exited with code $LASTEXITCODE" }
+    $watch.Elapsed.TotalSeconds
+}
+~~~

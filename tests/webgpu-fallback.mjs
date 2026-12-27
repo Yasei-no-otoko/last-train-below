@@ -382,6 +382,8 @@ async function captionChecks() {
   assert.equal(await loc('cc').getAttribute('aria-pressed'), 'true');
   await seek(40.5);
   await loc('caption').filter({hasText:'two-note chime returns'}).waitFor();
+  assert.equal(await loc('timer').textContent(), '00:40');
+  assert.ok(Math.abs(await loc('timeline').evaluate(e => e.value) - 40.5) < .05);
   await click('lang');
   assert.equal(await loc('caption').textContent(),'（同じ二音が響く）');
   await seek(42.1);
@@ -392,6 +394,11 @@ async function captionChecks() {
   await loc('caption').waitFor({state:'hidden'});
   await seek(68.8);
   await loc('caption').filter({hasText:'distant low call'}).waitFor();
+  assert.equal(await loc('timer').textContent(), '01:08');
+  await seek(12.4);
+  await loc('caption').filter({hasText:'departure board'}).waitFor();
+  assert.equal(await loc('timer').textContent(), '00:12');
+  assert.ok(Math.abs(await loc('timeline').evaluate(e => e.value) - 12.4) < .05);
   await click('cc');
   assert.ok(await loc('caption').isHidden());
   assert.equal(await loc('cc').getAttribute('aria-pressed'), 'false');

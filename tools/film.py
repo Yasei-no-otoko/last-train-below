@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
 import wave
 
 import av
@@ -121,8 +122,15 @@ def cut_spans(s, step=2):
                 yield start, first - start, stop - start
 
 
-def encode_cut(job, audio, path, preset, s, size=None, *, social=False):
+def sdr_input(job, s, fps):
     width, height = s.width // 2, s.height // 2
+    return [*job.command, "-filter_threads", str(job.threads), "-stats", "-stats_period", "15",
+            "-f", "rawvideo", "-video_size", f"{width}x{height}", "-pixel_format", "gbrp16le",
+            "-framerate", str(fps), "-color_primaries", "bt709", "-color_trc", "bt709",
+            "-colorspace", "rgb", "-color_range", "pc", "-i", "pipe:0"]
+
+
+def encode_cut(job, audio, path, preset, s, size=None, *, social=False):
     step = 1 if social else 2
     fps = FPS // step
     if social:
@@ -132,16 +140,18 @@ def encode_cut(job, audio, path, preset, s, size=None, *, social=False):
         crf, rate, buf, level = "15", "2350k", "4M", "4.1"
     else:
         crf, rate, buf, level = "14", "20M", "20M", "4.1"
-    encode = [*job.command, "-filter_threads", str(job.threads), "-stats", "-stats_period", "15",
-              "-f", "rawvideo", "-video_size", f"{width}x{height}", "-pixel_format", "gbrp16le",
-              "-framerate", str(fps), "-color_primaries", "bt709", "-color_trc", "bt709",
-              "-colorspace", "rgb", "-color_range", "pc", "-i", "pipe:0", *audio_mux(audio, fps),
+    encode = [*sdr_input(job, s, fps), *audio_mux(audio, fps),
               "-vf", convert_filter(False, size), "-c:v", "libx264", "-profile:v", "high",
               "-tag:v", "avc1", "-level:v", level, "-threads:v", str(job.threads),
               "-preset", preset, "-crf", crf, "-maxrate", rate, "-bufsize", buf,
               "-pix_fmt", "yuv420p", *SDR, "-x264-params",
               f"colorprim=bt709:transfer=bt709:colormatrix=bt709:keyint={fps*2}:min-keyint=12:ref=4",
               path]
+    stream_trim(job, s, step, encode)
+
+
+def stream_trim(job, s, step, encode):
+    width, height = s.width // 2, s.height // 2
     src = np.empty((3, s.height, s.width), dtype="<u2")
     dst = np.empty((3, height, width), dtype="<u2")
     with pipe(encode, stdin=subprocess.PIPE) as writer:
@@ -158,10 +168,41 @@ def encode_cut(job, audio, path, preset, s, size=None, *, social=False):
                 require(not reader.stdout.read(1), "cut selected too many frames")
 
 
-def finish(job, hdr, audio=None, records=None, preset="slow", crf=13, *, fallback=False, social=False):
+def encode_web(job, audio, path, preset, s, size):
+    """Allocate a fixed video budget over the whole film, with one SDR conversion."""
+    fps = FPS // 2
+    w, h = size
+    frames = s.cut_frames
+    # x264 must see exactly the same chroma samples and frame order in both passes.
+    with tempfile.TemporaryDirectory(dir=job.folder, prefix="web-") as tmp:
+        raw = Path(tmp) / "bt709.yuv"
+        stats = Path(tmp) / "bits"
+        expected = frames * w * h * 3 // 2
+        require(shutil.disk_usage(tmp).free >= expected + 128 * 1024**2,
+                "not enough room for the temporary 4:2:0 frames")
+        convert = [*sdr_input(job, s, fps), "-vf", convert_filter(False, size),
+                   "-c:v", "rawvideo", "-pix_fmt", "yuv420p", "-f", "rawvideo", raw]
+        stream_trim(job, s, 2, convert)
+        require(raw.stat().st_size == expected, "incorrect browser frame count")
+        source = [*job.command, "-f", "rawvideo", "-video_size", f"{w}x{h}",
+                  "-pixel_format", "yuv420p", "-framerate", str(fps), *SDR, "-i", raw]
+        video = ["-c:v", "libx264", "-profile:v", "high", "-level:v", "4.1",
+                 "-threads:v", str(job.threads), "-preset", preset, "-pix_fmt", "yuv420p", *SDR,
+                 "-b:v", "2590k", "-maxrate", "8M", "-bufsize", "12M", "-x264-params",
+                 "colorprim=bt709:transfer=bt709:colormatrix=bt709:keyint=60:min-keyint=12:ref=4:"
+                 "aq-mode=3:aq-strength=0.95:deblock=-1,-1:rc-lookahead=120:qcomp=0.65", "-passlogfile", stats]
+        subprocess.run([*source, "-map", "0:v:0", "-an", "-fps_mode", "passthrough", *video,
+                        "-pass", "1", "-f", "null", "-"], stdout=subprocess.DEVNULL, check=True)
+        subprocess.run([*source, *audio_mux(audio, fps), *video, "-pass", "2", "-tag:v", "avc1", path],
+                       check=True)
+
+
+def finish(job, hdr, audio=None, records=None, preset="slow", crf=13, *,
+           fallback=False, social=False, web_two_pass=False):
     """Commit a new export only after layout, decode, timing and metadata pass."""
     s = job.spec
     require(sum((hdr, fallback, social)) <= 1, "choose a single export")
+    require(not web_two_pass or fallback, "two-pass mode is for the browser film")
     if fallback or social:
         s = replace(s, cuts=((0, s.frames),))
     size = (s.width // 3 & ~1, s.height // 3 & ~1) if fallback else None
@@ -182,6 +223,8 @@ def finish(job, hdr, audio=None, records=None, preset="slow", crf=13, *, fallbac
         if hdr:
             require(levels["MaxCLL"] > 203, "no HDR highlights above diffuse white")
             encode_hdr(job, audio, current, levels, preset, crf)
+        elif web_two_pass:
+            encode_web(job, audio, current, preset, s, size)
         else:
             encode_cut(job, audio, current, preset, s, size, social=social)
     report = audit(job.ffmpeg, current, *args, hdr, levels, job.threads)
@@ -198,6 +241,8 @@ def finish(job, hdr, audio=None, records=None, preset="slow", crf=13, *, fallbac
         report.update(audioSha256=audio_hash, checkpointHashes=records["hashes"],
                       preset=preset, crf=crf if hdr else 13 if social else 15 if fallback else 14,
                       sourceRanges=ranges, **{k: records[k] for k in provenance})
+        if web_two_pass:
+            report.update(crf=None, passes=2, videoKbps=2590, maximumKbps=8000, bufferKbits=12000)
         os.replace(current, target)
         save(receipt, {**report, "recordSha256": digest(report)})
     elif receipt.exists():
@@ -257,11 +302,15 @@ def main():
     p.add_argument("--cut-audio", type=Path, help="24 second cut.wav")
     p.add_argument("--preset", choices=["slow", "slower", "medium", "fast", "veryfast"], default="slow")
     p.add_argument("--crf", type=int, default=13, help="x265 constant rate factor")
+    p.add_argument("--web-two-pass", action="store_true",
+                   help="use two x264 passes for the browser film (about 3 GB of temporary space)")
     p.add_argument("--threads", type=int, default=min(32, numba.config.NUMBA_NUM_THREADS))
     p.add_argument("--target", choices=["master", "social", "cut", "both", "fallback", "all"], default="both",
                    help="which files to verify")
     p.add_argument("--deep", action="store_true", help="decode and hash all checkpoint pixels again")
     args = p.parse_args()
+    if args.web_two_pass and args.command not in ("fallback", "all"):
+        p.error("--web-two-pass applies to fallback or all")
     if args.sections is not None and args.command != "checkpoints":
         p.error("--sections applies to checkpoints only")
     if args.replan_unfinished and (args.section_samples is None or args.command == "doctor"):
@@ -330,7 +379,7 @@ def main():
     if args.command in ("all", "cut"):
         finish(job, False, cut_audio, records, args.preset)
     if args.command in ("all", "fallback"):
-        finish(job, False, audio, records, args.preset, fallback=True)
+        finish(job, False, audio, records, args.preset, fallback=True, web_two_pass=args.web_two_pass)
 
 
 if __name__ == "__main__":

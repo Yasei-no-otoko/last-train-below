@@ -520,6 +520,23 @@ class FilmTests(unittest.TestCase):
             self.assertEqual(web["audioSamples"], 48000)
             self.assertEqual(web["vui"], (1, 1, 1, 0))
             self.assertEqual(web["nclx"], web["vui"])
+            with self.assertRaisesRegex(ValueError, "two-pass"):
+                film.finish(job, False, wav, records, "slow", social=True, web_two_pass=True)
+            # If staging fails, the viewer must keep the last verified movie.
+            with patch.object(film, "stream_trim", side_effect=RuntimeError("short read")):
+                with self.assertRaisesRegex(RuntimeError, "short read"):
+                    film.finish(job, False, wav, records, "slow", fallback=True, web_two_pass=True)
+            self.assertEqual(film.sha256(root / film.FALLBACK), web["sha256"])
+            self.assertFalse(list(root.glob("web-*")))
+            staged = film.finish(job, False, wav, records, "slower", fallback=True, web_two_pass=True)
+            self.assertIsNone(staged["crf"])
+            self.assertEqual((staged["passes"], staged["videoKbps"]), (2, 2590))
+            for key in ("width", "height", "frames", "sourceRanges", "audioSamples", "audioSha256",
+                        "vui", "nclx", "checkpointHashes", "recordHashes", "sectionSamples"):
+                self.assertEqual(staged[key], web[key], key)
+            reread = film.finish(job, False, records=records, fallback=True)
+            self.assertEqual(reread["sha256"], staged["sha256"])
+            self.assertFalse(list(root.glob("web-*")))
             self.assertEqual(hdr["nclx"], (9, 16, 9, 0))
             self.assertEqual(sdr["nclx"], (1, 1, 1, 0))
             self.assertEqual(hdr["sei"]["MaxCLL"], 1000)

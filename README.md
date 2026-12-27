@@ -5,7 +5,7 @@
 The last train to San Francisco is a school of 16,384 sardines.
 One little amber fish is on the wrong side of the doors.
 
-[**Hold the doors**](https://last-train-below.yasei-no-otoko.chatgpt.site/) · [Windows x64](https://github.com/Yasei-no-otoko/last-train-below/releases/latest) · [Watch the 72-second film](https://last-train-below.yasei-no-otoko.chatgpt.site/?film=1) · [Production prompts](PROMPTS.md)
+[**Hold the doors**](https://last-train-below.yasei-no-otoko.chatgpt.site/) · [Windows x64](https://github.com/Yasei-no-otoko/last-train-below/releases/latest) · [Watch in 4K HDR](https://youtu.be/X1biohmJlvA) · [Astra Games](https://astra-games.ycombinator.com/g/last-train-below-202) · [Production prompts](PROMPTS.md)
 
 [![A train made of silver fish waits at a platform in a giant kelp forest](web/assets/arrival.jpg)](https://last-train-below.yasei-no-otoko.chatgpt.site/)
 
@@ -22,6 +22,9 @@ imaginary timetable. No transfers. No surfacing.
 ホームに残された小さな一匹のために、スペースキーか画面を長押ししてください。
 駅名を押すと、カリフォルニア高速鉄道への直通案内を読めます。
 
+Windows版ではRadeon RX 6900 XTで[リアルタイム4K30 HDRの描画](docs/FILM.md#real-time-4k-hdr-on-the-radeon-rx-6900-xt)を確認しました。GPUの負荷によっては30fpsを下回ります。
+[YouTubeで72秒の短編を見る（4K HDR・60fps）](https://youtu.be/X1biohmJlvA)　[音の字幕付きで開く](https://last-train-below.yasei-no-otoko.chatgpt.site/?fallback&lang=ja&cc)
+
 ## Choose a seat
 
 | Edition | What runs |
@@ -29,6 +32,15 @@ imaginary timetable. No transfers. No surfacing.
 | [Browser](https://last-train-below.yasei-no-otoko.chatgpt.site/) | WebAssembly and WebGPU on a PC. The default tops out at 1080p. On a suitable GPU try [native 4K](https://last-train-below.yasei-no-otoko.chatgpt.site/?uhd). There is also a [lighter mode](https://last-train-below.yasei-no-otoko.chatgpt.site/?light). |
 | [Windows](https://github.com/Yasei-no-otoko/last-train-below/releases/latest) | Extract the whole ZIP and open `LastTrainBelow.exe`. Direct3D 12 or Vulkan, with scRGB when Windows HDR is active. Press **L** for a lighter windowed mode. [Controls and requirements](native/PLAYER.md) |
 | [Film](https://last-train-below.yasei-no-otoko.chatgpt.site/?film=1) | A continuous camera move through the same 3D station. The browser renders it live in SDR. A [small video](https://last-train-below.yasei-no-otoko.chatgpt.site/?fallback) is available without WebGPU. |
+| [YouTube](https://youtu.be/X1biohmJlvA) | Watch the 72-second film in 4K at 60 fps. On an HDR display, look for the HDR label in the quality menu. [How we rendered the film](docs/FILM.md#reproduce-the-released-film) |
+
+On a Radeon RX 6900 XT the Windows player renders the underwater scene in
+real time at [4K30 HDR](docs/FILM.md#real-time-4k-hdr-on-the-radeon-rx-6900-xt).
+Other GPU workloads can cause slow frames. The offline 4K60 HDR10 film
+uses 256 to 1,024 camera samples for each frame.
+
+Press **C** in either browser film to toggle sound captions. Choose **日本語**
+or **English** to switch languages, even when paused.
 
 Use **Shift** and the pointer to look around, **F** for the film, **P** to
 pause, **M** for sound and **R** to restart. In the Windows player, **F**

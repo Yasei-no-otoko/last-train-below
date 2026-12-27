@@ -93,6 +93,10 @@ body[data-state="loading"] #film:disabled{opacity:.4}
 #cc[aria-pressed="true"] span{border-color:var(--amber);background:var(--amber);color:var(--deep)}
 #caption{position:absolute;bottom:max(calc(var(--floor) + 56px),calc(50% - 25vw));left:50%;transform:translateX(-50%);color:white;background:#010c12de;border-radius:4px;padding:.18em .58em .24em;max-width:91%;width:max-content;text-wrap:balance;text-align:center;pointer-events:none;font:500 clamp(15px,2.3vh,48px)/1.4 system-ui,sans-serif}
 body.clean #caption{display:none}
+/* In a tall viewport the 16:9 image leaves room below the last row of pixels. */
+@media(max-aspect-ratio:3/4) and (min-height:520px){
+  #caption{bottom:max(calc(var(--floor) + 56px),calc(50% - 28.125vw - 4.4em))}
+}
 #timeline{max-width:min(22vw,330px);pointer-events:none!important}
 #timer{white-space:nowrap;min-width:2.6em;font-variant-numeric:tabular-nums}
 #ending,#fallback{position:absolute;left:50%;bottom:var(--floor);width:90%;transform:translateX(-50%);text-align:center;text-wrap:balance}
