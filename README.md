@@ -22,7 +22,7 @@ imaginary timetable. No transfers. No surfacing.
 ホームに残された小さな一匹のために、スペースキーか画面を長押ししてください。
 駅名を押すと、カリフォルニア高速鉄道への直通案内を読めます。
 
-Windows版ではRadeon RX 6900 XTで[リアルタイム4K30 HDRの描画](docs/FILM.md#real-time-4k-hdr-on-the-radeon-rx-6900-xt)を確認しました。GPUの負荷によっては30fpsを下回ります。
+Windows版ではRadeon RX 6900 XTで[リアルタイム4K30 HDRの描画](docs/HDR.md)を確認しました。GPUの負荷によっては30fpsを下回ります。
 [YouTubeで72秒の短編を見る（4K HDR・60fps）](https://youtu.be/X1biohmJlvA)　[音の字幕付きで開く](https://last-train-below.yasei-no-otoko.chatgpt.site/?fallback&lang=ja&cc)
 
 ## Choose a seat
@@ -35,7 +35,8 @@ Windows版ではRadeon RX 6900 XTで[リアルタイム4K30 HDRの描画](docs/F
 | [YouTube](https://youtu.be/X1biohmJlvA) | Watch the 72-second film in 4K at 60 fps. On an HDR display, look for the HDR label in the quality menu. [How we rendered the film](docs/FILM.md#reproduce-the-released-film) |
 
 On a Radeon RX 6900 XT the Windows player renders the underwater scene in
-real time at [4K30 HDR](docs/FILM.md#real-time-4k-hdr-on-the-radeon-rx-6900-xt).
+real time at [4K30 HDR](docs/HDR.md). All 21,600 frames across ten
+offscreen tests finished within the 33.33 ms frame budget.
 Other GPU workloads can cause slow frames. The offline 4K60 HDR10 film
 uses 256 to 1,024 camera samples for each frame.
 

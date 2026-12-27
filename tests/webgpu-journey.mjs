@@ -58,6 +58,7 @@ async function open(portrait, query) {
   if (page) await page.close();
   page = await browser.newPage({
     viewport:portrait ? {width:390,height:844} : {width:768,height:432},
+    locale:portrait ? 'ja-JP' : 'en-US',
     isMobile:portrait, hasTouch:portrait, deviceScaleFactor:1, serviceWorkers:'block',
   });
   page.setDefaultTimeout(12000);
@@ -147,13 +148,23 @@ async function desktop() {
   step('Desktop / localization and keyboard navigation');
   await open(false, 'light');
   await ready();
+  assert.equal(await loc('html').getAttribute('lang'), 'en');
   await press('Tab');
   assert.equal(await page.evaluate(() => document.activeElement.id), 'station');
   await press('Space');
   await board(true);
+  await hidden('screening');
   await press('Escape');
   await board(false);
+  if (await loc('#screening').getAttribute('href')) {
+    await visible('screening');
+    await press('Tab');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'screening');
+    await press('Tab');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'lang');
+  }
   await click('lang');
+  assert.equal(await loc('html').getAttribute('lang'), 'ja');
   assert.match(await loc('#doors').innerText(), /長押し/);
   assert.match(await loc('#info').getAttribute('aria-label'), /操作方法/);
   await click('lang');

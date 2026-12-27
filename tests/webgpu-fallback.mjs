@@ -118,6 +118,8 @@ async function open({touch = false, noGPU = false, failure = null, pending = nul
     }
     await page.goto(origin + (pending === 'return' ? '/?film=1' : '/'), {waitUntil:'domcontentloaded'});
     await state('loading');
+    const wide = page.viewportSize().width >= 650;
+    assert.equal(await loc('screening').isVisible(), !!hdrUrl && wide);
     await page.waitForFunction(() => !!window.probe.resolveAdapter);
     assert.ok(await loc('film').isDisabled());
     await page.waitForFunction(() => Number.isFinite(window.probe.delayMs));
@@ -278,6 +280,8 @@ async function slowStart(mode) {
   } else if (mode === 'ended') {
     await state('ended');
     assert.ok(await loc('againFilm').isVisible());
+    assert.equal(await page.locator('#ending .hdrlink').isVisible(), !!hdrUrl);
+    assert.ok(await loc('screening').isHidden());
   }
   const checks = await page.evaluate(() => {
     const p = window.probe;
@@ -320,7 +324,7 @@ async function slowStart(mode) {
 async function links() {
   const anchors = await page.locator('a.hdrlink').evaluateAll(items =>
     items.map(a => ({hidden:a.hidden, url:a.getAttribute('href') || '', target:a.target, rel:a.rel})));
-  assert.equal(anchors.length, 2);
+  assert.equal(anchors.length, 4);
   if (hdrUrl) {
     const url = new URL(hdrUrl);
     assert.equal(url.protocol, 'https:');
@@ -335,6 +339,7 @@ async function links() {
     assert.match(a.rel, /noopener/);
   }
   assert.equal(await page.locator('#fallback .hdrlink').isVisible(), !!hdrUrl);
+  assert.equal(await loc('screening').isVisible(), false, 'Duplicate film link over fallback');
   await click('info');
   assert.equal(await page.locator('#ticket .hdrlink').isVisible(), !!hdrUrl);
   await click('dismiss');

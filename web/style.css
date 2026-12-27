@@ -55,6 +55,16 @@ body.gpu #still{visibility:hidden;transition:visibility 0s .74s}
 .station-copy i{display:block;width:3px;height:3px;border-radius:100%;background:var(--sea)}
 .route-icon{color:var(--cream);opacity:.84;margin-left:4px;width:23px;transition:transform .3s}
 .tools{gap:clamp(5px,.9vw,19px)}
+#screening{display:none}
+@media(min-width:650px){
+  body:is([data-state="ready"],[data-state="loading"]):not(.looking) #screening{display:flex}
+  #screening{
+    align-items:center;pointer-events:auto;min-height:42px;gap:.34em;margin-right:clamp(8px,.9vw,16px);
+    text-decoration:none;color:var(--cream);font:700 clamp(13px,1.02vw,18px) var(--display);letter-spacing:.03em;
+  }
+  #screening svg{width:1.08em;height:1.08em;color:var(--sea)}
+  #screening:is(:hover,:focus-visible){text-decoration:underline;text-decoration-color:var(--sea)}
+}
 .tool{width:42px;height:42px;justify-content:center;border-radius:100%}
 .tool svg{width:23px;height:23px}
 #lang{font-size:13px;letter-spacing:.06em;font-weight:600;margin-right:10px;line-height:42px;min-width:43px}

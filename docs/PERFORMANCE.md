@@ -1,5 +1,9 @@
 # Windows performance on the Radeon RX 6900 XT
 
+This page records our original SDR measurements with a busy GPU. See
+[real-time HDR timings](HDR.md) for a separate set of 4K30 and 1080p60
+tests with the same release executable and a different background workload.
+
 The Windows build starts with **Direct3D 12**. That backend ranked first at 3840 × 2160 in the [paired comparison](BENCHMARK.md). It also ranked first in light mode. Use the [command line](../native/PLAYER.md) to select either backend.
 
 The load monitor flagged **20 of 20 runs**. Other applications shared the GPU. All runs and stalls remain in the data. The ranking describes this system under that load. A test with the GPU to itself could give a different result.
